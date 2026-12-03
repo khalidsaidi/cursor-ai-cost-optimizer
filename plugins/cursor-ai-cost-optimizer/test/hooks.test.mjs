@@ -351,6 +351,10 @@ test("dispatcher replays the first result when the same hook event is delivered 
   assert.deepEqual(second, first);
   const decisions = fs.readFileSync(workspacePaths(ws).decisionsPath, "utf8").trim().split("\n");
   assert.equal(decisions.length, 1, "the guard acted once");
+  const replayDir = workspacePaths(ws).dedupeDir;
+  for (const entry of fs.readdirSync(replayDir).filter((name) => name.endsWith(".json"))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(replayDir, entry), "utf8"), /refund flow/);
+  }
 });
 
 test("dispatcher: two concurrent deliveries of the same event act once and both return the same result", async () => {

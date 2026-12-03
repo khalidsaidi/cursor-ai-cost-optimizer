@@ -46,11 +46,6 @@ interface Settings {
   nodePath: string | null;
 }
 /**
- * The Get Started page shows the real tier mapping. Cursor reads a walkthrough's markdown once per session, so
- * each (re)mapping is rendered into the next of three files and a context key switches the step that shows it.
- */
-let tiersPage = 0;
-/**
  * A remote window (WSL, SSH, containers) lists subagents only when it opens: after a setup or a re-map made in
  * that window, routing works through the names it already knows (aliases), but a first setup needs one reload.
  */
@@ -64,38 +59,6 @@ function noteReload(kind: "finish" | "names"): void {
     reloadHint = kind;
   }
 }
-function writeWalkthroughMapping(extensionPath: string, agents: Record<string, string | null>, pricing: ReturnType<typeof loadPricing>): void {
-  try {
-    const row = (role: string, label: string) => {
-      const model = agents[role] ?? "inherit";
-      const name = model && model !== "inherit" ? `${modelDisplayName(model, pricing)} ${label}` : `${label} Tier`;
-      return `| ${label} | ${modelDisplayName(model, pricing)} | ${name} |`;
-    };
-    const body = [
-      "# It is on. These are your tiers",
-      "",
-      "Nothing to set up. These were your tiers when this page opened (hover **AI Cost** in the status bar for the current mapping):",
-      "",
-      "| Tier | Model | Card in the chat |",
-      "|---|---|---|",
-      row("fast-tier", "Fast"),
-      row("balanced-tier", "Balanced"),
-      row("deep-tier", "Deep"),
-      "",
-      "**To change a tier's model:** **Choose tier models** above, the status bar **AI Cost** → **Choose tier models**, or Settings → search \"cost optimizer\" (`costOptimizer.tierModels.fast` / `.balanced` / `.deep`). Everything else stays as it was: your chat model, your project files (nothing is written into them), your workflow.",
-      "",
-      "The status bar shows what you saved in the current project; its tooltip shows the last task. **Remove from Cursor** in the same menu takes everything back out.",
-      "",
-    ].join("\n");
-    const next = (tiersPage % 3) + 1;
-    fs.writeFileSync(path.join(extensionPath, "media", "walkthrough", `step-tiers-${next}.md`), body, "utf8");
-    tiersPage = next;
-    void vscode.commands.executeCommand("setContext", "cco.tiersPage", next);
-  } catch {
-    // read-only extension folder: the static page stays
-  }
-}
-
 /** "$0.5/M in · $2.5/M out" for the model pickers; the raw id only when no price is known. */
 function priceLabel(modelId: string, pricing: ReturnType<typeof loadPricing>): string {
   const p = resolveModelPrice(modelId, pricing);
@@ -108,6 +71,9 @@ function priceLabel(modelId: string, pricing: ReturnType<typeof loadPricing>): s
 
 /** "Saved about $0.49 (32%) in this project (14 routed tasks)." — the share is against what the chat model would have cost. */
 function savingsSentence(savings: { decisions: number; savedUsd: number; estimatedUsd: number }): string {
+  if (savings.savedUsd <= -0.005) {
+    return vscode.l10n.t("Estimated cost is {0} above the comparison baseline across {1} routed tasks.", formatUsd(-savings.savedUsd), String(savings.decisions));
+  }
   const wouldHave = savings.estimatedUsd + savings.savedUsd;
   const share = wouldHave > 0 && savings.savedUsd > 0 ? ` (${Math.round((savings.savedUsd / wouldHave) * 100)}%)` : "";
   return savings.decisions === 1
@@ -470,12 +436,6 @@ export function activate(context: vscode.ExtensionContext) {
     }
   };
   syncSettings("activation");
-  try {
-    const u0 = userStatus(stateRoot);
-    if (u0.installed) {
-      writeWalkthroughMapping(context.extensionPath, u0.agents, loadPricing(null, bundledPricing));
-    }
-  } catch {}
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("costOptimizer.hookRuntime") || e.affectsConfiguration("costOptimizer.nodePath")) {
@@ -551,7 +511,6 @@ export function activate(context: vscode.ExtensionContext) {
           log.info(`[install] remote window: subagents written after it opened; ${rec.noneOfOurs ? "work stays in the chat until a reload" : "this window keeps the previous mapping until a reload"}`);
         }
         refreshStatus();
-        writeWalkthroughMapping(context.extensionPath, result.agents, loadPricing(null, bundledPricing));
         const mismatch = overrideMismatches(path.join(stateRoot, "runtime.json"), result.agents)[0];
         if (mismatch) {
           flash(vscode.l10n.t("{0}: \"{1}\" is not a model your account lists; using {2}", mismatch.tier === "fast" ? vscode.l10n.t("Fast") : mismatch.tier === "balanced" ? vscode.l10n.t("Balanced") : vscode.l10n.t("Deep"), mismatch.requested, mismatch.actual ? modelDisplayName(mismatch.actual, loadPricing(null, bundledPricing)) : vscode.l10n.t("the automatic choice")));

@@ -28,6 +28,7 @@ import {
   routePrompt,
   stickyRoute,
   stripOverrideTag,
+  workspaceRelative,
   type ChatEvent,
   type Usage
 } from "./chatRunner";
@@ -123,7 +124,7 @@ export function cursorAgentCandidates(configured?: string | null): string[] {
  * How to start the CLI: on Windows the launcher is a .cmd (needs a shell, which mangles a prompt's quotes), so the
  * node.exe + index.js it wraps are run directly; elsewhere the binary itself.
  */
-export function cliLaunch(bin: string): { command: string; prefixArgs: string[] } {
+export function cliLaunch(bin: string): { command: string; prefixArgs: string[]; shellWrapper?: boolean } {
   if (process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(bin)) {
     const root = path.dirname(bin);
     const versions = path.join(root, "versions");
@@ -132,14 +133,16 @@ export function cliLaunch(bin: string): { command: string; prefixArgs: string[] 
         .readdirSync(versions)
         .filter((n) => /^\d{4}\.\d{1,2}\.\d{1,2}/.test(n))
         .sort()
-        .reverse()[0];
-      if (latest && fs.existsSync(path.join(versions, latest, "node.exe")) && fs.existsSync(path.join(versions, latest, "index.js"))) {
+        .reverse()
+        .find((version) => fs.existsSync(path.join(versions, version, "node.exe")) &&
+          fs.existsSync(path.join(versions, version, "index.js")));
+      if (latest) {
         return { command: path.join(versions, latest, "node.exe"), prefixArgs: [path.join(versions, latest, "index.js")] };
       }
     } catch {
       // fall through: run the launcher through a shell
     }
-    return { command: process.env.ComSpec || "cmd.exe", prefixArgs: ["/d", "/s", "/c", bin] };
+    return { command: process.env.ComSpec || "cmd.exe", prefixArgs: ["/d", "/s", "/c", bin], shellWrapper: true };
   }
   return { command: bin, prefixArgs: [] };
 }
@@ -206,6 +209,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | null = null;
   private conversation: Conversation | null = null;
   private child: ChildProcess | null = null;
+  private restoring = false;
   private nextTurnId = 1;
   private includeContext = true;
   /** Files the user attached for the next request (workspace-relative), besides the active file. */
@@ -281,6 +285,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           this.stop();
           break;
         case "new":
+          if (this.restoring) break;
           this.stop();
           this.persist();
           this.conversation = null;
@@ -303,16 +308,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           void this.restore(Number(m.turnId));
           break;
         case "undoFile":
-          void this.undoFile(Number(m.turnId), String(m.path ?? ""));
+          this.undoFile(Number(m.turnId), String(m.path ?? ""));
           break;
         case "keepFile":
           this.decideFile(Number(m.turnId), String(m.path ?? ""), "kept");
           break;
         case "history":
-          this.openFromHistory(String(m.id ?? ""));
+          if (!this.restoring) this.openFromHistory(String(m.id ?? ""));
           break;
         case "historyDelete":
-          this.deleteFromHistory(String(m.id ?? ""));
+          if (!this.restoring) this.deleteFromHistory(String(m.id ?? ""));
           break;
         case "settings":
           void vscode.commands.executeCommand("workbench.action.openSettings", "costOptimizer.chat");
@@ -503,10 +508,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.lastEditor = current;
     }
     const editor = current && current.document.uri.scheme === "file" ? current : this.lastEditor && vscode.window.visibleTextEditors.includes(this.lastEditor) ? this.lastEditor : this.lastEditor && !this.lastEditor.document.isClosed ? this.lastEditor : null;
-    if (!editor || editor.document.uri.scheme !== "file" || !editor.document.uri.fsPath.startsWith(ws)) {
+    if (!editor || editor.document.uri.scheme !== "file") {
       return null;
     }
-    const file = relativeTo(editor.document.uri.fsPath, ws);
+    const file = workspaceRelative(editor.document.uri.fsPath, ws);
+    if (!file) return null;
     const sel = editor.selection;
     if (sel.isEmpty) {
       return { file, selection: null, snippet: null };
@@ -520,7 +526,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private async send(rawText: string, forced: Tier | "auto"): Promise<void> {
     const text = rawText.trim();
     const ws = this.workspace();
-    if (!text || this.child) {
+    if (!text || this.child || this.restoring || this.conversation?.turns.at(-1)?.status === "running") {
       return;
     }
     if (!ws) {
@@ -535,6 +541,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({ type: "notice", text: vscode.l10n.t("The Cursor CLI (cursor-agent) was not found on this machine's PATH or in {0}. If it is installed elsewhere, set its path in Settings (costOptimizer.chat.cliPath). To install: `curl https://cursor.com/install -fsS | bash`, then `cursor-agent login`.", looked) });
       return;
     }
+    if (cliLaunch(bin).shellWrapper) {
+      this.post({ type: "notice", text: vscode.l10n.t("AI Cost Chat needs an executable Cursor CLI. On Windows, install the official Cursor CLI or select its executable in Settings.") });
+      return;
+    }
     if (!this.conversation || this.conversation.workspace !== ws) {
       this.persist();
       this.conversation = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, workspace: ws, title: text.slice(0, 60), sessionId: null, turns: [], totalUsd: 0, totalAtAutoRateUsd: 0, updatedAt: new Date().toISOString() };
@@ -547,7 +557,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     const previous = [...this.conversation.turns].reverse().find((t) => t.status === "done") ?? null;
-    const route = stickyRoute(previous ? { tier: previous.tier, model: previous.model } : null, routed);
+    const route = stickyRoute(previous && usable.models[previous.tier] === previous.model ? previous : null, routed);
     const notes: string[] = [];
     if (route.fallbackFrom) {
       notes.push(vscode.l10n.t("The {0} tier's model cannot run right now ({1}), so this runs on the {2} tier's model.", tierName(route.fallbackFrom), usable.skipped.join("; "), tierName(route.tier)));
@@ -557,7 +567,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
     if (route.kept && previous && previous.model !== routed.model) {
       notes.push(vscode.l10n.t("Kept on {0}: switching models mid-conversation re-reads the whole context on the new model.", modelDisplayName(previous.model, pricing)));
-    } else if (previous && previous.model !== route.model) {
+    } else if (previous && previous.model !== route.model && TIERS.indexOf(route.tier) > TIERS.indexOf(previous.tier)) {
       notes.push(vscode.l10n.t("Moved up from {0}: this request needs the {1} tier.", modelDisplayName(previous.model, pricing), tierName(route.tier)));
     }
     const ctx = this.includeContext ? this.activeContext(ws) : null;
@@ -575,9 +585,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.attached = []; // attachments are per request, as in Copilot
 
     const turn: Turn = { id: this.nextTurnId++, prompt: text, contextNote, tier: route.tier, model: route.model, modelLabel: modelDisplayName(route.model, pricing), notes, tools: [], text: "", thinking: false, status: "running" };
-    this.conversation.turns.push(turn);
+    const conversation = this.conversation;
+    conversation.turns.push(turn);
     this.pushState();
-    turn.checkpoint = await this.saveCheckpoint(this.conversation, turn.id);
+    turn.checkpoint = await this.saveCheckpoint(conversation, turn.id);
+    if (this.conversation !== conversation || turn.status !== "running") return;
     this.pushState();
     await this.run(bin, ws, turn, promptForModel, pricing, 0);
   }
@@ -589,17 +601,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     args.splice(3, 0, "--stream-partial-output");
     this.deps.output.appendLine(`[chat] ${bin} ${args.slice(0, -1).join(" ")} <prompt ${promptForModel.length} chars> (cwd ${ws})`);
     const launch = cliLaunch(bin);
+    if (launch.shellWrapper) {
+      turn.status = "error";
+      turn.error = vscode.l10n.t("The Cursor CLI executable is no longer available.");
+      this.persist();
+      this.pushState();
+      return;
+    }
     const child = spawn(launch.command, [...launch.prefixArgs, ...args], { cwd: ws, env: { ...process.env, CCO_DISABLED: "1", CCO_PANEL: "1", CURSOR_INVOKED_AS: "cursor-agent" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     this.child = child;
     let stderr = "";
     let cliError: ReturnType<typeof parseCliErrorLine> = null;
-    let gotResult = false;
     let segment = "";
     child.stderr?.on("data", (b: Buffer) => {
       stderr += b.toString();
     });
     const rl = readline.createInterface({ input: child.stdout as NodeJS.ReadableStream });
     rl.on("line", (line) => {
+      if (turn.status !== "running" || this.conversation !== conversation) return;
       const ev = parseStreamLine(line, ws);
       if (!ev) {
         const err = parseCliErrorLine(line);
@@ -624,23 +643,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         segment = "";
         turn.text = endParagraph(turn.text);
       }
-      if (ev.kind === "result") {
-        gotResult = true;
-      }
       this.onEvent(conversation, turn, ev, pricing);
     });
     child.on("close", (code) => {
-      this.child = null;
+      if (this.child === child) this.child = null;
       if (turn.status === "running") {
         turn.thinking = false;
         const limit = cliError?.kind === "usage_limit" || /usage limit|ActionRequiredError/i.test(stderr);
-        if (limit && attempt < TIERS.length) {
+        if (limit) markModelLimited(this.deps.stateRoot, turn.model, "usage_limit");
+        if (limit && !turn.tools.length && !turn.text && attempt < TIERS.length) {
           // The model is out of budget on this plan: remember that for a few hours (the hooks read the same
           // file) and run this turn again on the next tier that can, saying so.
-          markModelLimited(this.deps.stateRoot, turn.model, "usage_limit");
           const again = this.usableTierModels(ws);
           const order: Tier[] = [...TIERS.slice(TIERS.indexOf(turn.tier) + 1), ...TIERS.slice(0, TIERS.indexOf(turn.tier)).reverse()];
-          const next = order.map((t) => ({ tier: t, model: again.models[t] })).find((x) => x.model);
+          const min = routePrompt({ prompt: turn.prompt, tierModels: again.models, config: DEFAULT_CONFIG })?.decision.minTier;
+          const next = min && order.filter((tier) => TIERS.indexOf(tier) >= TIERS.indexOf(min))
+            .map((tier) => ({ tier, model: again.models[tier] })).find((candidate) => candidate.model);
           if (next && next.model) {
             turn.notes.push(vscode.l10n.t("{0} has hit its usage limit on this plan; running on {1} ({2} tier) instead.", turn.modelLabel, modelDisplayName(next.model, pricing), tierName(next.tier)));
             turn.tier = next.tier;
@@ -653,23 +671,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             return;
           }
         }
-        // A completed run (result event, exit 0) is done even if the CLI printed a warning with "error" in it.
-        const fatal = cliError && (cliError.kind !== "error" || !gotResult);
-        turn.status = code === 0 && !fatal ? "done" : "error";
-        if (turn.status === "error") {
-          turn.error = cliError?.message || stderr.trim().split("\n").slice(-3).join("\n") || vscode.l10n.t("The Cursor CLI exited with code {0}.", String(code));
-          if (cliError?.kind === "not_logged_in" || /not logged in|login|unauthorized|401/i.test(stderr)) {
-            turn.error = vscode.l10n.t("The Cursor CLI is not logged in: run `cursor-agent login` in a terminal, then try again.");
-          } else if (limit) {
-            turn.error = vscode.l10n.t("{0}: no other tier model can run right now ({1}).", turn.error, this.usableTierModels(ws).skipped.join("; "));
-          }
+        turn.status = "error";
+        turn.error = cliError?.message || stderr.trim().split("\n").slice(-3).join("\n") || vscode.l10n.t("The Cursor CLI exited without a result (code {0}).", String(code));
+        if (cliError?.kind === "not_logged_in" || /not logged in|login|unauthorized|401/i.test(stderr)) {
+          turn.error = vscode.l10n.t("The Cursor CLI is not logged in: run `cursor-agent login` in a terminal, then try again.");
         }
       }
-      this.persist();
-      this.pushState();
+      if (this.conversation === conversation) {
+        this.persist();
+        this.pushState();
+      }
     });
     child.on("error", (err) => {
-      this.child = null;
+      if (this.child === child) this.child = null;
+      if (turn.status !== "running" || this.conversation !== conversation) return;
       turn.status = "error";
       turn.error = String(err.message || err);
       this.persist();
@@ -732,27 +747,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private stop(): void {
-    if (this.child) {
-      const turn = this.conversation?.turns[this.conversation.turns.length - 1];
-      if (turn && turn.status === "running") {
-        turn.status = "stopped";
-        turn.thinking = false;
-        for (const t of turn.tools) {
-          if (t.status === "started") {
-            t.status = "completed";
-            t.ok = undefined; // interrupted: neither done nor failed
-          }
-        }
-        if (turn.tools.some((t) => t.diff)) {
-          turn.notes.push(vscode.l10n.t("Stopped. The edits made so far are in your files; Restore puts them back."));
+    const turn = this.conversation?.turns.at(-1);
+    if (turn?.status === "running") {
+      turn.status = "stopped";
+      turn.thinking = false;
+      for (const t of turn.tools) {
+        if (t.status === "started") {
+          t.status = "completed";
+          t.ok = undefined; // interrupted: neither done nor failed
         }
       }
+      if (turn.tools.some((t) => t.diff)) {
+        turn.notes.push(vscode.l10n.t("Stopped. Review the edits already written to your files."));
+      }
       try {
-        this.child.kill("SIGTERM");
+        this.child?.kill("SIGTERM");
       } catch {
         // already gone
       }
-      this.child = null;
       this.persist();
       this.pushState();
     }
@@ -823,55 +835,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.pushState();
   }
 
-  /**
-   * Undo one file of a turn: check that path out of the turn's checkpoint in the shadow repository, or delete it
-   * when the checkpoint did not have it. The other files of the turn stay as they are.
-   */
-  private async undoFile(turnId: number, rel: string): Promise<void> {
+  private undoFile(turnId: number, rel: string): void {
     const conversation = this.conversation;
     const turn = conversation?.turns.find((t) => t.id === turnId);
     const ws = this.workspace();
-    if (!conversation || !turn || !rel || !ws) {
-      return;
-    }
-    const service = turn.checkpoint ? await this.checkpointService(conversation) : null;
-    if (!service) {
-      // No git on this machine: apply the turn's diffs for this file backwards, latest first.
-      this.undoFileByDiff(turn, rel, ws);
-      return;
-    }
-    const checkpoint = turn.checkpoint as string;
-    const gitDir = path.join(service.checkpointsDir, ".git");
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined && !/^GIT_/.test(k)) {
-        env[k] = v;
-      }
-    }
-    const git = (args: string[]) =>
-      new Promise<{ ok: boolean; out: string }>((resolve) => {
-        execFile("git", ["--git-dir", gitDir, "--work-tree", ws, ...args], { env, cwd: ws, timeout: 30_000 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}` }));
-      });
-    try {
-      const existed = await git(["cat-file", "-e", `${checkpoint}:${rel}`]);
-      if (existed.ok) {
-        const co = await git(["checkout", checkpoint, "--", rel]);
-        if (!co.ok) {
-          throw new Error(co.out.trim());
-        }
-      } else {
-        fs.rmSync(path.join(ws, rel), { force: true });
-      }
-      this.decideFile(turnId, rel, "undone");
-    } catch (err) {
-      this.post({ type: "notice", text: vscode.l10n.t("Could not undo {0}: {1}", rel, String((err as Error).message || err)) });
-    }
+    if (!turn || !ws || conversation?.workspace !== ws || this.child || this.restoring ||
+        conversation.turns.at(-1)?.status === "running" || turn.restored) return;
+    this.undoFileByDiff(turn, rel, ws);
   }
 
   private undoFileByDiff(turn: Turn, rel: string, ws: string): boolean {
-    const edits = turn.tools.filter((t) => t.diff && t.path === rel);
-    const abs = path.join(ws, rel);
+    const edits = turn.tools.filter((t) => t.diff && t.path === rel && !t.decision);
+    if (!edits.length || workspaceRelative(rel, ws) !== rel) return false;
+    const abs = path.resolve(ws, rel);
     try {
+      const root = fs.realpathSync(ws);
+      const parent = fs.realpathSync(path.dirname(abs));
+      if ((parent !== root && !workspaceRelative(parent, root)) || fs.lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new Error(vscode.l10n.t("the path is outside the workspace or points to a symbolic link"));
+      }
       let current = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
       let deleted = false;
       for (const edit of [...edits].reverse()) {
@@ -900,39 +882,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Put the workspace back as it was before a turn ran: `git clean` + `git reset --hard` in the shadow repo. */
+  /** Restore the selected workspace snapshot, or reverse pending edits when no snapshot is available. */
   private async restore(turnId: number): Promise<void> {
     const conversation = this.conversation;
     const turn = conversation?.turns.find((t) => t.id === turnId);
     const ws = this.workspace();
-    if (!conversation || !turn || !ws) {
-      return;
-    }
-    const service = turn.checkpoint ? await this.checkpointService(conversation) : null;
-    if (!service) {
-      // No git on this machine: undo every edited file of the turn by its diffs.
-      const files = [...new Set(turn.tools.filter((t) => t.diff && t.path && t.decision !== "undone").map((t) => t.path as string))];
-      const ok = files.map((rel) => this.undoFileByDiff(turn, rel, ws)).every(Boolean);
-      if (ok) {
-        turn.restored = true;
-        this.persist();
-        this.pushState();
-      }
-      return;
-    }
-    // The confirmation is in the panel itself (two clicks, Cline's pattern): no native dialog to hunt for.
+    if (!conversation || !turn || !ws || conversation.workspace !== ws || this.child ||
+        this.restoring || conversation.turns.at(-1)?.status === "running" || turn.restored) return;
+    this.restoring = true;
     try {
-      await service.restoreCheckpoint(turn.checkpoint as string);
-      turn.restored = true;
-      for (const t of conversation.turns) {
-        if (t.id > turn.id) {
-          t.restored = true;
+      const service = turn.checkpoint ? await this.checkpointService(conversation) : null;
+      if (this.conversation !== conversation) return;
+      if (service && turn.checkpoint) {
+        await service.restoreCheckpoint(turn.checkpoint);
+        for (const t of conversation.turns) {
+          if (t.id > turn.id) t.restored = true;
         }
+      } else {
+        const files = [...new Set(turn.tools.flatMap((t) => t.diff && t.path && !t.decision ? [t.path] : []))];
+        if (!files.length || !files.map((rel) => this.undoFileByDiff(turn, rel, ws)).every(Boolean)) return;
       }
+      turn.restored = true;
       this.persist();
       this.pushState();
     } catch (err) {
       this.post({ type: "notice", text: vscode.l10n.t("Restore failed: {0}", String((err as Error).message || err)) });
+    } finally {
+      this.restoring = false;
     }
   }
 
@@ -1030,7 +1006,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       history: this.history()
         .filter((h) => h.workspace === ws)
         .map((h) => ({ id: h.id, title: h.title, updatedAt: h.updatedAt, turns: h.turns.length, usd: h.totalUsd })),
-      totals: c ? { usd: c.totalUsd, atAutoRateUsd: c.totalAtAutoRateUsd, inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheReadTokens: sum("cacheReadTokens"), cacheWriteTokens: sum("cacheWriteTokens"), turns: c.turns.filter((t) => t.usage).length } : null,
+      totals: c ? { usd: c.totalUsd, atAutoRateUsd: c.totalAtAutoRateUsd, inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheReadTokens: sum("cacheReadTokens"), cacheWriteTokens: sum("cacheWriteTokens"), turns: c.turns.filter((t) => t.usage).length, hasPrices: c.turns.every((t) => t.status === "running" || (typeof t.usd === "number" && typeof t.atAutoRateUsd === "number")) } : null,
       turns: (c?.turns ?? []).map((t) => ({
         id: t.id,
         prompt: t.prompt,

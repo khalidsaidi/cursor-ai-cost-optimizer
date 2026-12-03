@@ -109,9 +109,35 @@ function claim(dir, key) {
   return { owner: false, replay: null };
 }
 
-function writeReplay(result, output) {
+function readReplay(replay, raw) {
+  const cached = JSON.parse(replay);
+  const patch = cached.updated_input?.ccoTaskPatch;
+  if (!patch) return replay;
+  const toolInput = JSON.parse(raw).tool_input;
+  cached.updated_input = { ...toolInput, subagent_type: patch.agent };
+  if (patch.prefix !== undefined) {
+    cached.updated_input.prompt = `${patch.prefix}${toolInput.prompt ?? ""}${patch.suffix}`;
+  }
+  return JSON.stringify(cached);
+}
+
+function writeReplay(result, output, raw) {
   try {
-    fs.writeFileSync(result, output, "utf8");
+    const cached = JSON.parse(output);
+    if (cached.updated_input) {
+      // The caller already sent all original Task fields. Cache only CCO's additions to the prompt.
+      const original = String(JSON.parse(raw).tool_input?.prompt ?? "");
+      const { prompt, subagent_type: agent } = cached.updated_input;
+      const patch = { agent };
+      if (prompt !== undefined) {
+        const index = prompt.indexOf(original);
+        if (index < 0) return;
+        patch.prefix = prompt.slice(0, index);
+        patch.suffix = prompt.slice(index + original.length);
+      }
+      cached.updated_input = { ccoTaskPatch: patch };
+    }
+    fs.writeFileSync(result, `${JSON.stringify(cached)}\n`, { encoding: "utf8", mode: 0o600 });
     const dir = path.dirname(result);
     for (const name of fs.readdirSync(dir)) {
       const file = path.join(dir, name);
@@ -135,7 +161,7 @@ async function dispatchWith(eventName, raw) {
   if (hasId && eventName !== "sessionEnd") {
     claimed = claim(dir, key);
     if (!claimed.owner) {
-      const replay = claimed.replay || `${JSON.stringify({ continue: true, permission: "allow" })}\n`;
+      const replay = claimed.replay ? readReplay(claimed.replay, raw) : `${JSON.stringify({ continue: true, permission: "allow" })}\n`;
       return replay.endsWith("\n") ? replay : `${replay}\n`;
     }
   }
@@ -150,7 +176,7 @@ async function dispatchWith(eventName, raw) {
   if (!script) {
     const out = `${JSON.stringify(eventName === "beforeShellExecution" ? { continue: true, permission: "allow" } : { continue: true })}\n`;
     if (claimed.result) {
-      writeReplay(claimed.result, out);
+      writeReplay(claimed.result, out, raw);
     }
     return out;
   }
@@ -161,7 +187,7 @@ async function dispatchWith(eventName, raw) {
   const res = spawnSync(process.execPath, [path.join(here, script), eventName], { input: raw, encoding: "utf8", timeout: perCall ? 4_500 : 25_000 });
   const output = res.stdout ? res.stdout : `${JSON.stringify({ continue: true, permission: "allow" })}\n`;
   if (claimed.result) {
-    writeReplay(claimed.result, output);
+    writeReplay(claimed.result, output, raw);
   }
   return output;
 }

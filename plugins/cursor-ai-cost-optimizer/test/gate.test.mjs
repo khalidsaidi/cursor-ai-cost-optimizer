@@ -259,7 +259,10 @@ test("post-tool hook runs the acceptance test after FAST edits and reports CCO-V
   writeWorkspaceAgents(ws, { "fast-tier": "composer-2.5", "balanced-tier": "inherit", "deep-tier": "inherit", "tier-verifier": "inherit", "fast-research": "inherit" });
   fs.mkdirSync(path.join(ws, "test"), { recursive: true });
   fs.writeFileSync(path.join(ws, "test", "ok.test.mjs"), 'import test from "node:test"; test("ok", () => {});');
-  const pass = runHook("cco-task-result.mjs", { hook_event_name: "postToolUse", tool_name: "Task", tool_input: { subagent_type: "fast-tier" }, tool_output: "Created utils/x.js and updated test/ok.test.mjs", workspace_roots: [ws] });
+  const payload = { hook_event_name: "postToolUse", tool_name: "Task", tool_input: { subagent_type: "fast-tier" }, tool_output: "Created utils/x.js and updated test/ok.test.mjs", workspace_roots: [ws] };
+  assert.doesNotMatch(runHook("cco-task-result.mjs", payload).additional_context, /CCO-VERIFY/);
+  fs.writeFileSync(workspacePaths(ws).configPath, JSON.stringify({ verification: { autoRunTests: true } }));
+  const pass = runHook("cco-task-result.mjs", payload);
   assert.match(pass.additional_context, /CCO-VERIFY: pass/);
   fs.writeFileSync(path.join(ws, "test", "bad.test.mjs"), 'import test from "node:test"; import assert from "node:assert"; test("bad", () => assert.equal(1, 2));');
   const fail = runHook("cco-task-result.mjs", { hook_event_name: "postToolUse", tool_name: "Task", tool_input: { subagent_type: "fast-tier" }, tool_output: "Updated utils/x.js", workspace_roots: [ws] });
@@ -312,6 +315,15 @@ test("per-chat budget warns at 80% and, when enforced, forces FAST beyond 2x", (
   for (let i = 0; i < 9; i += 1) { last = task(); }
   assert.match(last.user_message, /budget: /);
   assert.equal(last.updated_input.subagent_type, "composer-2.5-fast", "forced to FAST beyond 2x budget");
+  assert.match(last.user_message, /^Fast on Composer 2\.5/);
+  const decisions = fs.readFileSync(workspacePaths(ws).decisionsPath, "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(decisions.at(-1).model, "composer-2.5");
+  const risky = runHook("cco-task-guard.mjs", {
+    hook_event_name: "preToolUse", conversation_id: "conv-B", model: "composer-2.5", tool_name: "Task",
+    tool_input: { prompt: "CCO-SCORES: complexity=6 risk=9 breadth=3 uncertainty=2 latency=0\nRotate production signing keys", subagent_type: "balanced-tier" },
+    workspace_roots: [ws]
+  });
+  assert.equal(risky.updated_input.subagent_type, "claude-opus-5-deep");
 });
 
 test("research nudge is issued once per turn and does not open the escape hatch for risky work on a cheap chat model", () => {

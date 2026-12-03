@@ -23,8 +23,8 @@ async function main() {
     const paths = workspacePaths(workspace);
     const config = loadConfig(workspace);
     if (!readJsonSafe(paths.runtimePath)) {
-      // First chat in this workspace and no workspaceOpen ran: map tiers now (no probes, ~1-2 s).
-      const discovery = refreshDiscoveryIfStale({ workspace, paths, config });
+      // Use the installed agents for this turn. Discovery can ask the CLI in the background.
+      const discovery = refreshDiscoveryIfStale({ workspace, paths, config, background: true });
       appendJsonl(paths.hooksLogPath, { ts: nowIso(), event: "beforeSubmitPrompt:discovery", discovery });
     }
     const prompt = String(payload.prompt || "");

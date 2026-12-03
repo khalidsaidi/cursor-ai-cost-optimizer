@@ -239,7 +239,7 @@ export interface Savings {
   savedUsd: number;
   estimatedUsd: number;
 }
-/** Σ max(0, chatEstimateUsd - estimateUsd) over <ws>/.cursor/cco/state/decisions.jsonl. */
+/** Net estimated savings across decisions with a usable comparison. */
 export function readSavings(workspace: string, stateDir?: string): Savings {
   const out: Savings = { decisions: 0, savedUsd: 0, estimatedUsd: 0 };
   const counted: Array<{ final: string; conversation_id: string | null; saved: number; estimate: number }> = [];
@@ -257,7 +257,7 @@ export function readSavings(workspace: string, stateDir?: string): Savings {
       const d = JSON.parse(line) as { event?: string; agent?: string; conversation_id?: string | null; final?: string; estimateUsd?: number | null; chatEstimateUsd?: number | null };
       if (d.event === "subagent_failed") {
         // the delegation never ran (usage limit): take its numbers back out
-        const i = counted.findIndex((c) => c.final === d.agent && (!d.conversation_id || c.conversation_id === d.conversation_id));
+        const i = counted.map((c) => c.final === d.agent && (!d.conversation_id || c.conversation_id === d.conversation_id)).lastIndexOf(true);
         if (i >= 0) {
           const c = counted.splice(i, 1)[0];
           out.decisions -= 1;
@@ -270,13 +270,11 @@ export function readSavings(workspace: string, stateDir?: string): Savings {
         continue; // kept in the chat: not a routed task
       }
       out.decisions += 1;
-      counted.push({ final: String(d.final ?? ""), conversation_id: (d as { conversation_id?: string | null }).conversation_id ?? null, saved: typeof d.estimateUsd === "number" && typeof d.chatEstimateUsd === "number" ? Math.max(0, d.chatEstimateUsd - d.estimateUsd) : 0, estimate: typeof d.estimateUsd === "number" ? d.estimateUsd : 0 });
-      if (Number.isFinite(d.estimateUsd)) {
-        out.estimatedUsd += d.estimateUsd as number;
-        if (Number.isFinite(d.chatEstimateUsd)) {
-          out.savedUsd += Math.max(0, (d.chatEstimateUsd as number) - (d.estimateUsd as number));
-        }
-      }
+      const estimate = Number.isFinite(d.estimateUsd) ? d.estimateUsd as number : 0;
+      const saved = Number.isFinite(d.estimateUsd) && Number.isFinite(d.chatEstimateUsd) ? (d.chatEstimateUsd as number) - estimate : 0;
+      counted.push({ final: d.final ?? "", conversation_id: d.conversation_id ?? null, saved, estimate });
+      out.estimatedUsd += estimate;
+      out.savedUsd += saved;
     } catch {}
   }
   return out;

@@ -4,6 +4,13 @@ All notable changes to this extension are documented here. The format is based o
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- The store guide and Get Started walkthrough show how to use AI Cost Chat and how built-in Cursor routing differs.
+- Chat labels costs as estimates and compares the same tokens at Auto’s rate. Project savings now account for routed work that costs more.
+- Per-file undo checks the current diff before reverting a change. Restoring a workspace checkpoint requires confirmation.
+- The release workflow qualifies six platform packages and publishes matching checksum receipts.
+
 ## [0.3.0] - 2026-09-05
 
 ### Changed

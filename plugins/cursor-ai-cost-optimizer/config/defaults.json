@@ -184,7 +184,7 @@
     "storePromptText": false
   },
   "verification": {
-    "autoRunTests": true,
+    "autoRunTests": false,
     "timeoutMs": 90000
   },
   "budget": {

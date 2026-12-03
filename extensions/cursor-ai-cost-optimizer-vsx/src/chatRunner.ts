@@ -8,6 +8,7 @@
  * the panel can pick the model per task itself, run it directly (no chat paying to dispatch and relay), and show
  * every reply under the name of the model that produced it.
  */
+import path from "node:path";
 import { AUTO_RATE, resolveModelPrice, type PricingTable, type ResolvedPrice } from "./pricing";
 import { decideTier, heuristicScores, parseOverride, TIERS, type ScorerConfig, type Tier, type TierDecision } from "./scorer";
 
@@ -30,7 +31,9 @@ export interface Route {
 export function routePrompt(input: RouteInput): Route | null {
   const override = input.forced && input.forced !== "auto" ? input.forced : parseOverride(input.prompt);
   const decision = decideTier({ scores: heuristicScores(input.prompt), override, config: input.config });
-  const order = [decision.tier, ...TIERS.slice(TIERS.indexOf(decision.tier) + 1), ...TIERS.slice(0, TIERS.indexOf(decision.tier)).reverse()];
+  const fallbackFloor = decision.override && decision.override !== "auto" ? 0 : TIERS.indexOf(decision.minTier);
+  const decided = TIERS.indexOf(decision.tier);
+  const order = [decision.tier, ...TIERS.slice(decided + 1), ...TIERS.slice(fallbackFloor, decided).reverse()];
   for (const tier of order) {
     const model = input.tierModels[tier];
     if (model && model !== "inherit") {
@@ -49,7 +52,7 @@ export interface CliArgsInput {
   model: string;
   prompt: string;
   resume?: string | null;
-  /** "auto-review": safe commands run, the rest are declined; "force": every command runs; "none": no commands. */
+  /** Controls the overrides CCO applies to the CLI's command approval behavior. */
   commands?: "auto-review" | "force" | "none";
 }
 
@@ -63,7 +66,7 @@ export function buildCliArgs(input: CliArgsInput): string[] {
   if (input.resume) {
     args.push("--resume", input.resume);
   }
-  args.push(input.prompt);
+  args.push("--", input.prompt);
   return args;
 }
 
@@ -132,6 +135,14 @@ export function relativeTo(p: string, workspace?: string): string {
   return shortPath(p);
 }
 
+/** Resolve a reported file only when it belongs to the workspace. Keep abbreviated paths for display only. */
+export function workspaceRelative(file: string, workspace: string): string | null {
+  const paths = /^[a-z]:[\\/]|^\\\\/i.test(workspace) ? path.win32 : path.posix;
+  const relative = paths.relative(workspace, paths.resolve(workspace, file));
+  if (!relative || relative === ".." || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) return null;
+  return paths.sep === "\\" ? relative.replace(/\\/g, "/") : relative;
+}
+
 function describeArgs(tool: string, args: Record<string, unknown>, workspace?: string): string {
   switch (tool) {
     case "readToolCall":
@@ -161,6 +172,7 @@ export function parseStreamLine(line: string, workspace?: string): ChatEvent | n
   } catch {
     return null;
   }
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
   const type = text(d.type);
   const subtype = text(d.subtype);
   if (type === "system" && subtype === "init") {
@@ -168,8 +180,8 @@ export function parseStreamLine(line: string, workspace?: string): ChatEvent | n
   }
   if (type === "assistant") {
     const msg = d.message as { content?: Array<{ type?: string; text?: string }> } | undefined;
-    const text = (msg?.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
-    return text ? { kind: "text", text } : null;
+    const reply = Array.isArray(msg?.content) ? msg.content.filter((c) => c?.type === "text").map((c) => text(c.text)).join("") : "";
+    return reply ? { kind: "text", text: reply } : null;
   }
   if (type === "thinking" && subtype === "delta") {
     return { kind: "thinking" };
@@ -183,11 +195,11 @@ export function parseStreamLine(line: string, workspace?: string): ChatEvent | n
     const fallbackName = tool.replace(/ToolCall$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
     const label = `${TOOL_LABELS[tool] ?? fallbackName} ${describeArgs(tool, args, workspace)}`.trim();
     const rawPath = /^(read|edit|write|delete)ToolCall$/.test(tool) ? text(args.path ?? args.file_path ?? args.target_file) : "";
-    const filePath = rawPath ? relativeTo(rawPath, workspace) : null;
+    const filePath = rawPath ? (typeof workspace === "string" && workspace ? workspaceRelative(rawPath, workspace) : relativeTo(rawPath)) : null;
     if (subtype === "started") {
       return { kind: "tool", id, tool, label, path: filePath, status: "started" };
     }
-    const result = body.result ?? {};
+    const result = body.result && typeof body.result === "object" ? body.result : {};
     const ok = !("error" in result) && !("rejected" in result);
     const success = (result.success ?? {}) as Record<string, unknown>;
     const diff = tool === "editToolCall" || tool === "writeToolCall" ? (typeof success.diffString === "string" ? success.diffString : null) : null;
@@ -263,7 +275,7 @@ const TIER_ORDER: Tier[] = ["fast", "balanced", "deep"];
  * confuses the reader. Only an escalation moves it up.
  */
 export function stickyRoute(previous: { tier: Tier; model: string } | null, routed: Route): Route & { kept: boolean } {
-  if (!previous || previous.model === routed.model) {
+  if (!previous || previous.model === routed.model || (routed.decision.override && routed.decision.override !== "auto")) {
     return { ...routed, kept: false };
   }
   if (TIER_ORDER.indexOf(routed.tier) > TIER_ORDER.indexOf(previous.tier)) {
@@ -352,7 +364,10 @@ function parseHunks(diff: string): { newFile: boolean; hunks: Hunk[] } {
 export function revertUnifiedDiff(currentText: string, diff: string): { text: string } | { deleteFile: true } | null {
   const { newFile, hunks } = parseHunks(diff);
   if (newFile) {
-    return { deleteFile: true };
+    const additions = hunks.flatMap((hunk) => hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1)));
+    const actual = currentText.replace(/\r\n/g, "\n");
+    const expected = additions.join("\n");
+    return hunks.length === 1 && (actual === expected || actual === `${expected}\n`) ? { deleteFile: true } : null;
   }
   if (!hunks.length) {
     return null;

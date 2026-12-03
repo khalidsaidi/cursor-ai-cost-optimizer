@@ -41,12 +41,15 @@ export function buildReport(workspace) {
   const prompts = hooks.filter((h) => h.event === "beforeSubmitPrompt");
   const heuristicTiers = Object.fromEntries(TIERS.map((t) => [t, prompts.filter((p) => p.heuristic?.tier === t).length]));
 
-  let estimatedSavingsUsd = 0;
-  let routedWithEstimates = 0;
+  const estimated = [];
   for (const d of decisions) {
+    if (d.event === "subagent_failed") {
+      const i = estimated.map((a) => a.final === d.agent && (!d.conversation_id || a.conversation_id === d.conversation_id)).lastIndexOf(true);
+      if (i >= 0) estimated.splice(i, 1);
+      continue;
+    }
     if (Number.isFinite(d.estimateUsd) && Number.isFinite(d.chatEstimateUsd) && d.final !== "chat") {
-      estimatedSavingsUsd += Math.max(0, d.chatEstimateUsd - d.estimateUsd);
-      routedWithEstimates += 1;
+      estimated.push(d);
     }
   }
 
@@ -87,7 +90,7 @@ export function buildReport(workspace) {
     generatedAt: new Date().toISOString(),
     sessions,
     delegations: { total, byTier, rewritten, rewriteReasons: reasons },
-    savings: { estimatedUsd: Number(estimatedSavingsUsd.toFixed(2)), routedTasks: routedWithEstimates },
+    savings: { estimatedUsd: Number(estimated.reduce((sum, d) => sum + d.chatEstimateUsd - d.estimateUsd, 0).toFixed(2)), routedTasks: estimated.length },
     gate: { checks: gate.length, denials: gateDenials, denialReasons: gateReasons },
     promptsCaptured: { total: prompts.length, heuristicTiers },
     models,

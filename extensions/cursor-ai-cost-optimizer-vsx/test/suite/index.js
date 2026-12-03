@@ -28,7 +28,7 @@ async function run() {
       .filter((file) => file.endsWith('.test.js'))
       .forEach((file) => mocha.addFile(path.resolve(testsRoot, file)));
 
-    mocha.run(async (failures) => {
+    const runner = mocha.run(async (failures) => {
       if (Number.isFinite(postRunHoldSeconds) && postRunHoldSeconds > 0) {
         console.log(`[CCO] Holding window open for ${postRunHoldSeconds}s after test run (CCO_POST_RUN_HOLD_SECONDS).`);
         await sleep(postRunHoldSeconds * 1000);
@@ -36,7 +36,10 @@ async function run() {
 
       if (failures > 0) {
         reject(new Error(`${failures} tests failed.`));
+      } else if (!runner.stats?.passes) {
+        reject(new Error('No integration tests passed.'));
       } else {
+        if (process.env.CCO_TEST_RESULT) fs.writeFileSync(process.env.CCO_TEST_RESULT, String(runner.stats.passes));
         resolve();
       }
     });

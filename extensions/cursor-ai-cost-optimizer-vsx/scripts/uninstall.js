@@ -61,6 +61,13 @@ function cleanUserLevel() {
       }
     } catch {}
   }
+  const mirror = path.join(cursor, "plugins", "local", "cco-agents");
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(mirror, ".cursor-plugin", "plugin.json"), "utf8"));
+    if (manifest.name === "cco-agents" && manifest.description === "AI Cost Optimizer tier subagents (generated; carries no hooks, rules or commands)") {
+      fs.rmSync(mirror, { recursive: true, force: true });
+    }
+  } catch {}
 }
 cleanUserLevel();
 
@@ -69,7 +76,16 @@ for (const root of userDataRoots()) {
   const dir = path.join(root, "globalStorage", EXTENSION_ID);
   try {
     if (fs.existsSync(dir)) {
-      fs.rmSync(dir, { recursive: true, force: true });
+      const state = path.join(dir, "cco");
+      if (fs.existsSync(path.join(state, "retired-plugins"))) {
+        for (const [root, keep] of [[dir, "cco"], [state, "retired-plugins"]]) {
+          for (const entry of fs.readdirSync(root).filter((name) => name !== keep)) {
+            fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+          }
+        }
+      } else {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
       console.log(`[cco uninstall] removed ${dir}`);
       removed += 1;
     }

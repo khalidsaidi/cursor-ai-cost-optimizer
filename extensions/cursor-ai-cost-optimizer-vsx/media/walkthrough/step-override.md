@@ -1,7 +1,5 @@
-# Steer when you want to
+# Change the tier or context
 
-In the prompt, in plain words: "use the best model for this", "use the cheapest model", "don't route this, do it here", "back to automatic routing". Or the short form anywhere in a prompt: `[cco:fast]`, `[cco:balanced]`, `[cco:deep]`, `[cco:auto]`, `[cco:off]` (one request without routing).
+Use the tier picker in **AI Cost Chat** to choose a model tier for a turn. Toggle the active-file chip to omit that context. Choose **Add file** to attach another workspace file.
 
-From the status bar menu: **Choose tier models** (which model runs Fast, Balanced and Deep, from the models your account can use), **Pause here** (this project works as before), **Savings and tier rates**, **Remove from Cursor**.
-
-In Settings (search "cost optimizer"): the same tier models, enforce instead of advise, always delegate, a per-chat budget, cooldown hours, auto-enable, and the status bar figure. User settings apply to every project; workspace settings to one.
+In Cursor’s built-in chat, use `[cco:fast]`, `[cco:balanced]` or `[cco:deep]` to request a tier. Use `[cco:off]` for one request without routing or **Pause / Resume Here** in the status menu to pause the project.

@@ -15,6 +15,7 @@ It reads this workspace's decisions, hook log, and learning state under `.cursor
 - delegations per tier and how many were re-routed by policy (and why)
 - tool-gate checks and denials (and why)
 - the current tier→model mapping with prices
+- net estimated savings across comparable tasks
 - per-tier error/rework EMAs used for automatic escalation
 - one or two concrete tuning suggestions based on your actual numbers
 

@@ -65,7 +65,7 @@ export interface ChatState {
   /** Undo works either from the checkpoint (git) or by reversing the edit's diff. */
   undoAvailable: boolean;
   turns: TurnState[];
-  totals: { usd: number; atAutoRateUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; turns: number } | null;
+  totals: { usd: number; atAutoRateUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; turns: number; hasPrices: boolean } | null;
 }
 
 export interface NoticeMessage {

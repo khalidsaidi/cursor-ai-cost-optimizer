@@ -181,7 +181,10 @@ export function refreshDiscoveryIfStale({ workspace, paths, config, background =
   const refreshHours = asNumber(discoveryCfg.refreshHours, 24);
   const existing = readJsonSafe(paths.runtimePath);
   const age = ageHours(existing?.generatedAt);
-  const version = cliVersion();
+  if (background && (existing?.schemaVersion !== 2 || age >= refreshHours)) {
+    return scheduleBackgroundRefresh({ workspace, paths });
+  }
+  const version = background ? null : cliVersion();
   const versionChanged = existing?.cli?.version && version && existing.cli.version !== version;
   if (!force && existing && existing.schemaVersion === 2 && age < refreshHours && !versionChanged) {
     // Runtime is fresh; still make sure the plugin's tier agents match it (a plugin update resets them).
@@ -197,10 +200,6 @@ export function refreshDiscoveryIfStale({ workspace, paths, config, background =
       }).filter((a) => a.action === "written").map((a) => a.name);
     }
     return { action: "cached", ageHours: Number(age.toFixed(2)), agentsWritten: agents };
-  }
-  if (background && existing && existing.schemaVersion === 2) {
-    // A stale-but-usable map serves this session; the detached refresh replaces it for the next one.
-    return scheduleBackgroundRefresh({ workspace, paths });
   }
   try {
     const runtime = discover({

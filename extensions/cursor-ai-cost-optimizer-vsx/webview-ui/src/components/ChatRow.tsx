@@ -109,12 +109,12 @@ export default function ChatRow({ turn, expanded, onToggle, checkpointsAvailable
       </div>
       <div className="model-row">
         {running ? <span className="spinner" aria-label="running" /> : null}
-        <span className="model-name" title="The model that did this work">{turn.modelLabel}</span>
+        <span className="model-name" title="Model selected for this turn">{turn.modelLabel}</span>
         <span className="tier-badge" title="The tier it was routed to">{TIER_NAME[turn.tier] ?? turn.tier} tier</span>
         {turn.usd !== null ? (
-          <span className="turn-cost" title={`This turn cost ${formatUsd(turn.usd)} on ${turn.modelLabel}${turn.atAutoRateUsd !== null ? `. Auto bills ${formatUsd(turn.atAutoRateUsd)} for the same amount of work` : ""}.${u ? ` Tokens: ${formatTokens(u.inputTokens)} in, ${formatTokens(u.outputTokens)} out, ${formatTokens(u.cacheReadTokens)} read from cache.` : ""}`}>
-            cost {formatUsd(turn.usd)}
-            {turn.atAutoRateUsd !== null && turn.atAutoRateUsd > (turn.usd ?? 0) + 0.0005 ? <span className="saved"> · saved {formatUsd(turn.atAutoRateUsd - (turn.usd ?? 0))} vs Auto</span> : null}
+          <span className="turn-cost" title={`Estimated turn cost ${formatUsd(turn.usd)} on ${turn.modelLabel}${turn.atAutoRateUsd !== null ? `. The same tokens at Auto’s rate cost ${formatUsd(turn.atAutoRateUsd)}` : ""}.${u ? ` Tokens: ${formatTokens(u.inputTokens)} in, ${formatTokens(u.outputTokens)} out, ${formatTokens(u.cacheReadTokens)} read from cache.` : ""}`}>
+            est. {formatUsd(turn.usd)}
+            {turn.atAutoRateUsd !== null ? <span className="muted"> · at Auto’s rate {formatUsd(turn.atAutoRateUsd)}</span> : null}
             {turn.seconds ? <span className="muted"> · {turn.seconds} s</span> : null}
           </span>
         ) : null}
@@ -147,7 +147,7 @@ export default function ChatRow({ turn, expanded, onToggle, checkpointsAvailable
             <span className="confirm-row" ref={confirmRef}>
               <span>
                 {turn.checkpoint && checkpointsAvailable
-                  ? `Put ${editedFiles} ${editedFiles === 1 ? "file" : "files"} back as before this turn? Everything changed in the workspace since then is undone, your own edits included.`
+                  ? "Restore the workspace checkpoint from before this turn? This also overwrites your own changes made after the checkpoint."
                   : `Undo this turn's edits to ${editedFiles} ${editedFiles === 1 ? "file" : "files"}? Each edit is reversed; a file you changed since may not undo cleanly.`}
               </span>
               <button className="button small" onClick={() => { setConfirmRestore(false); vscode.postMessage({ type: "restore", turnId: turn.id }); }}>
@@ -159,8 +159,8 @@ export default function ChatRow({ turn, expanded, onToggle, checkpointsAvailable
             </span>
           ) : (
             <span className="decision-buttons">
-              <button className="button secondary small" onClick={() => setConfirmRestore(true)} title="Put every file back as it was before this turn ran (a checkpoint of the workspace)">
-                Undo all
+              <button className="button secondary small" onClick={() => setConfirmRestore(true)}>
+                {turn.checkpoint && checkpointsAvailable ? "Restore workspace" : "Undo pending edits"}
               </button>
             </span>
           )}

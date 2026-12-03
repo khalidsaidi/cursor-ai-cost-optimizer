@@ -153,6 +153,7 @@ export function evaluateTask({ toolInput, config, state = null, lastPrompt = nul
     scoreSource,
     effort: decision.effort,
     guardrail: decision.guardrail,
+    minTier: decision.minTier,
     computedTier: decision.tier,
     learning,
     limited,
@@ -221,7 +222,7 @@ async function main() {
         updateSession(workspace, payload.conversation_id, (s) => ({ research: [...(s.research || []), { ts: nowIso(), agent: result.targetAgent, model: result.model }] }));
       }
       if (paths && config?.enforcement?.logDecisions !== false) {
-        appendJsonl(paths.decisionsPath, { ts: nowIso(), conversation_id: payload.conversation_id ?? null, requested: result.requestedAgent, final: result.targetAgent, model: result.model, rewritten: false, reason: result.reason, description: String(payload.tool_input?.description || "").slice(0, 200) });
+        appendJsonl(paths.decisionsPath, { ts: nowIso(), conversation_id: payload.conversation_id ?? null, requested: result.requestedAgent, final: result.targetAgent, model: result.model, rewritten: result.rewritten, reason: result.reason });
       }
       const output = { permission: "allow", user_message: `${result.targetAgent === "fast-research" ? "Research" : "Verification"} on ${modelLabel(result.model, loadPricing(paths?.pricingPath))}` };
       if (result.rewritten) {
@@ -288,10 +289,26 @@ async function main() {
     let estimateUsd = null;
     let chatEstimateUsd = null;
     let multiplier = null;
+    const limit = payload.conversation_id ? Number(config?.budget?.sessionUsd || 0) : 0;
+    const priorSpent = Number(sessionForOverride?.spentUsd || 0);
+    const enforce = config?.enforcement?.rewriteMisroutedTasks !== false;
     try {
       const pricingNow = loadPricing(paths?.pricingPath);
-      const sub = estimateTaskCostUsd({ tier: result.targetTier, model: result.model, pricing: pricingNow, config, delegation: true });
       const overhead = sessionModel ? parentOverheadUsd({ model: sessionModel, pricing: pricingNow, config }) : 0;
+      let sub = estimateTaskCostUsd({ tier: result.targetTier, model: result.model, pricing: pricingNow, config, delegation: true });
+      if (limit > 0 && config.budget.enforce && enforce && sub !== null && priorSpent + sub + overhead > limit * 2 &&
+          result.targetTier !== "fast" && result.minTier === "fast" && (!result.override || result.override === "auto")) {
+        const fastAgent = agentForTier("fast", workspace);
+        const fastModel = readWorkspaceAgentModel(workspace, fastAgent) || runtime?.profiles?.fast?.model;
+        if (fastModel && fastModel !== "inherit" && !modelLimitedUntil(paths.limitsPath, fastModel)) {
+          result.targetAgent = fastAgent;
+          result.targetTier = "fast";
+          result.model = fastModel;
+          result.rewritten = result.requestedAgent !== fastAgent;
+          result.reason = "budget_exceeded_force_fast";
+          sub = estimateTaskCostUsd({ tier: "fast", model: fastModel, pricing: pricingNow, config, delegation: true });
+        }
+      }
       const est = sub === null ? null : Number((sub + (overhead || 0)).toFixed(3));
       estimateUsd = est;
       chatEstimateUsd = sessionModel ? estimateTaskCostUsd({ tier: result.targetTier, model: sessionModel, pricing: pricingNow, config }) : null;
@@ -328,7 +345,6 @@ async function main() {
       computedTier: result.computedTier,
       guardrail: result.guardrail,
       learning: result.learning.escalated ? result.learning.reason : null,
-      description: String(payload.tool_input?.description || "").slice(0, 200),
       chatModel: sessionModel || null,
       estimateUsd,
       chatEstimateUsd,
@@ -352,23 +368,13 @@ async function main() {
     const cardLine = [`${tierName} on ${modelName}`, costPart, limitedPart || (result.rewritten ? `moved from ${tierLabel(result.requestedTier)}: ${reasonLabel(result.reason)}` : "")].filter(Boolean).join(" · ");
     // Per-chat budget (Copilot quota / Kilo maxCost pattern): warn, and optionally force FAST when far over.
     let budgetNote = "";
-    if (workspace && payload.conversation_id && Number(config?.budget?.sessionUsd) > 0 && estimateUsd !== null) {
-      const sess = loadSession(workspace, payload.conversation_id) || {};
-      const spent = Number(sess.spentUsd || 0) + estimateUsd;
+    if (limit > 0 && estimateUsd !== null) {
+      const spent = priorSpent + estimateUsd;
       updateSession(workspace, payload.conversation_id, { spentUsd: Number(spent.toFixed(3)) });
-      const limit = Number(config.budget.sessionUsd);
       if (spent >= limit * Number(config.budget.warnAtFraction ?? 0.8)) {
         budgetNote = ` · budget: ${formatUsd(spent)} of $${limit.toFixed(2)} used in this chat`;
       }
-      if (config.budget.enforce && spent > limit * 2 && result.targetTier !== "fast" && !(result.override && result.override !== "auto")) {
-        result.targetAgent = agentForTier("fast", workspace);
-        result.targetTier = "fast";
-        result.model = readWorkspaceAgentModel(workspace, "fast-tier") || result.model;
-        result.rewritten = true;
-        result.reason = "budget_exceeded_force_fast";
-      }
     }
-    const enforce = config?.enforcement?.rewriteMisroutedTasks !== false;
     const needsScoresLine = result.updatedPrompt !== String(payload.tool_input?.prompt || "");
     if (enforce && (result.rewritten || needsScoresLine)) {
       const output = {

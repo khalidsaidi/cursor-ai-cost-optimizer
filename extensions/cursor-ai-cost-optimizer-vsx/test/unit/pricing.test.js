@@ -42,7 +42,7 @@ test("rate multipliers, staleness, savings and the cost statement", () => {
     fs.writeFileSync(path.join(ws, ".cursor", "cco", "state", "decisions.jsonl"), [JSON.stringify({ estimateUsd: 0.01, chatEstimateUsd: 0.05 }), JSON.stringify({ estimateUsd: 0.02, chatEstimateUsd: null }), "not json", JSON.stringify({ estimateUsd: 0.5, chatEstimateUsd: 0.1 })].join("\n"));
     const s = P.readSavings(ws);
     assert.equal(s.decisions, 3);
-    assert.ok(Math.abs(s.savedUsd - 0.04) < 1e-9 && Math.abs(s.estimatedUsd - 0.53) < 1e-9);
+    assert.ok(Math.abs(s.savedUsd + 0.36) < 1e-9 && Math.abs(s.estimatedUsd - 0.53) < 1e-9);
 
     // chat model unknown -> absolute prices
     let c = P.costStatement(ws, BUNDLED);

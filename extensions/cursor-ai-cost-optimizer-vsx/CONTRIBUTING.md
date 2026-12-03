@@ -1,7 +1,6 @@
 # Contributing / building
 
-This extension is a thin installer around the `cursor-ai-cost-optimizer` plugin that lives in the same
-repository (`plugins/cursor-ai-cost-optimizer`). `resources/plugin/` is a generated copy of it.
+The extension installs the repository’s Cursor hooks and hosts the AI Cost Chat panel. `resources/plugin/` is generated from `plugins/cursor-ai-cost-optimizer`.
 
 ## Layout
 
@@ -12,23 +11,35 @@ repository (`plugins/cursor-ai-cost-optimizer`). `resources/plugin/` is a genera
   `config`, `hooks/hooks.json`); `CCO_PLUGIN_ROOT` for the plugin scripts run by the extension.
 - `resources/entry/` — bundle-only copies of the scripts whose `main()` guards are keyed on
   `CCO_HOOK_MAIN`, plus the generated `cco-hook-bundle.mjs` the binaries are compiled from.
-- `bin/` / `dist-bin/<target>/` — compiled `cco-hook[.exe]` (bun for five targets; win32-arm64 via Node
-  SEA with esbuild + postject and the official win-arm64 `node.exe`).
+- `bin/` and `dist-bin/<target>/` contain the Bun-compiled hook binary for the host and each requested target.
 
 ## Build
 
+Use Node.js 22 or newer and Bun.
+
 ```bash
-npm i
-npm run sync:assets          # copy the plugin, generate the bundle entry, render resources/icon.png
-npm run compile              # TypeScript -> dist/
-npm run compile:binaries     # dist-bin/<host>/cco-hook and bin/ (host only; compile:binaries:all = 6 targets)
-npm run package              # cursor-ai-cost-optimizer-<version>-<host>.vsix (bin/ for the host)
-npm run package:all          # one VSIX per target; package:universal = no binaries (node fallback only)
+npm ci
+npm run package               # VSIX for the current host
+npm run package:all           # six target VSIXs, cross-compiled locally
+npm run verify:vsix           # install, execute the packaged hook and uninstall on this host
 ```
 
-`scripts/package-extension.mjs` ships a lean manifest (no dev `scripts` except `vscode:uninstall`, no `devDependencies`) and restores `package.json` afterwards. `scripts/compile-binaries.mjs --skip-sea` skips the win32-arm64 SEA build (needs network for `node.exe`, or
-`CCO_SEA_NODE_EXE`). `scripts/publish-openvsx.mjs` publishes every target with `ovsx publish <vsix> --target`;
-`--dry-run` prints the commands.
+Packaging builds the extension host and chat webview and stages only their runtime assets in a temporary directory. `npm run package:universal` builds a Node.js-only package for local use.
+
+## Release
+
+1. Set the same version in the extension, plugin and marketplace manifests.
+2. Dispatch **Release** to qualify a candidate without publication. **CI** and **Release** use the same six native runners and record the tested VSIX digests.
+3. Push the matching `v<version>` tag. The tag run publishes the six qualified VSIXs, their receipts and `SHA256SUMS` to GitHub and verifies the uploaded digests. Set the repository variable `PUBLISH_OPENVSX=true` and secret `OVSX_TOKEN` to also publish them to Open VSX.
+
+The `qualified-release` artifact contains the exact files used by both publishing jobs. Download it to a directory and use the same checks locally:
+
+```bash
+npm run publish:openvsx -- --artifacts /path/to/qualified-release --dry-run
+npm run publish:openvsx -- --artifacts /path/to/qualified-release --check-registry
+```
+
+The public check verifies the version, platform and SHA-256 of each Open VSX download. It can be repeated while a package is awaiting registry review.
 
 ## Tests
 
@@ -38,8 +49,7 @@ npm run test:integration  # headless extension-host tests via @vscode/test-elect
 npm test                  # both
 ```
 
-The integration suite installs into `test-fixtures/workspace` and passes `{ confirm: false }` to the install
-command to skip the modal.
+The integration suite uses a disposable copy of `test-fixtures/workspace`, a fresh editor profile and a fake Cursor CLI.
 
 ## Real-IDE proofs (Windows + WSL)
 

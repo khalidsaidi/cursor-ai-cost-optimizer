@@ -111,9 +111,9 @@ export default function ChatView({ state, notice, focusTick, onDismissNotice }: 
         {state.turns.length === 0 ? (
           <div className="empty">
             <p>
-              <strong>Ask for a change. The cheapest model that can do it well does the work.</strong>
+              <strong>Ask for a change and see its estimated cost.</strong>
             </p>
-            <p>Small changes go to a fast, cheap model. Harder or riskier work goes to a stronger one. Every reply shows which model did it and what it cost.</p>
+            <p>Route automatically, or choose Fast, Balanced or Deep for a request. Each turn shows the selected model and an estimate when usage and prices are available.</p>
             <p>It reads and searches this project itself, like Cursor's chat. Attach a file or type @ only to point it somewhere specific.</p>
             <p className="examples">
               Try:
@@ -125,7 +125,7 @@ export default function ChatView({ state, notice, focusTick, onDismissNotice }: 
             </p>
             <p className="muted small">
               Runs with the Cursor CLI on your account{state.setup.account ? ` (${state.setup.account})` : ""}, in the {state.workspace || "current"} folder. Changes are written to your files
-              {state.checkpointsAvailable ? "; every edited file gets Keep and Undo, and a whole turn can be undone." : `; every edited file gets Keep and Undo (${state.checkpointsReason ? `without git, ${state.checkpointsReason}, by reversing the edit` : "by reversing the edit"}).`}
+              {state.checkpointsAvailable ? ". Review file diffs and confirm any workspace restore." : ". You can undo an edit while its diff still matches the file."}
               {" "}Shortcut: Ctrl+Alt+C.
             </p>
             {others.length ? (

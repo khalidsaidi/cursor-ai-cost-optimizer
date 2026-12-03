@@ -47,7 +47,7 @@ async function main() {
     }
     const cmdRaw = String(payload.command ?? payload.shellCommand ?? payload.text ?? "").trim();
     const verdict = classifyCommand(cmdRaw);
-    hookLog(paths, { event: "beforeShellExecution", allowed: !verdict.blocked, reason: verdict.reason, command: cmdRaw.slice(0, 300) });
+    hookLog(paths, { event: "beforeShellExecution", allowed: !verdict.blocked, reason: verdict.reason });
     if (verdict.blocked) {
       const msg = `CCO shell guard blocked a potentially destructive command (${verdict.reason}):\n${cmdRaw}\nRun it manually outside the agent if you really intend it.`;
       emit({ continue: false, permission: "deny", user_message: msg, agent_message: msg });

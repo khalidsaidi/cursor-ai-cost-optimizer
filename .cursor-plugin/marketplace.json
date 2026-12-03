@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Cursor Marketplace repo containing the AI Cost Optimizer plugin.",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "pluginRoot": "plugins"
   },
   "plugins": [
     {
       "name": "cursor-ai-cost-optimizer",
       "source": "cursor-ai-cost-optimizer",
-      "description": "Routes each request to the cheapest sufficient effort tier (fast/balanced/deep), runs it on a tier-specific model via subagents, and enforces the routing with hooks that apply risk guardrails, learn from outcomes, and log decisions.",
+      "description": "Route Cursor chat work across Fast, Balanced and Deep subagents. Apply cost advice and quality guardrails, and log estimated routing costs.",
       "keywords": [
         "cursor",
         "plugin",

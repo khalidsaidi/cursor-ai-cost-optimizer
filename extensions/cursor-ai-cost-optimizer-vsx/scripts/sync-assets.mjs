@@ -264,7 +264,7 @@ summary["resources/entry/cco-hook-bundle.mjs"] = `generated (${scriptFiles.lengt
 // --- Icon (Open VSX / marketplace require a raster icon inside the package) ------------------------
 const iconPng = path.join(resources, "icon.png");
 const logo = path.join(pluginCopy, "assets", "logo.svg");
-if (fs.existsSync(logo)) {
+if (!process.argv.includes("--skip-icon") && fs.existsSync(logo)) {
   const res = spawnSync("convert", ["-background", "none", "-density", "512", logo, "-resize", "256x256", "-depth", "8", iconPng], { encoding: "utf8" });
   summary["resources/icon.png"] = res.status === 0 ? "rendered from plugin assets/logo.svg (256x256)" : `NOT rendered (convert exit ${res.status}: ${String(res.stderr || "").trim().slice(0, 120)})${fs.existsSync(iconPng) ? "; kept existing" : ""}`;
 }
@@ -273,7 +273,7 @@ let pluginVersion = null;
 try {
   pluginVersion = JSON.parse(fs.readFileSync(path.join(pluginDir, ".cursor-plugin", "plugin.json"), "utf8")).version ?? null;
 } catch {}
-fs.writeFileSync(path.join(resources, "sync-info.json"), `${JSON.stringify({ pluginDir: path.relative(extensionRoot, pluginDir), pluginVersion, syncedAt: new Date().toISOString() }, null, 2)}\n`, "utf8");
+fs.writeFileSync(path.join(resources, "sync-info.json"), `${JSON.stringify({ pluginDir: path.relative(extensionRoot, pluginDir).split(path.sep).join("/"), pluginVersion }, null, 2)}\n`, "utf8");
 
 console.log(`sync-assets: copied from ${pluginDir}${pluginVersion ? ` (plugin v${pluginVersion})` : ""}`);
 for (const [target, count] of Object.entries(summary)) {

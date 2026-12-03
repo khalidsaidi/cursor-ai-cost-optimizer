@@ -4,3 +4,4 @@
 *.ico binary
 *.vsix binary
 *.zip binary
+extensions/cursor-ai-cost-optimizer-vsx/media/chat/index.js -whitespace linguist-generated=true

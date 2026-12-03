@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Opening a chat or submitting its first prompt uses the installed tier settings while model discovery runs in the background.
+- Budget routing preserves risk floors and logs the actual final tier. Reports show net estimated savings.
+- Hook-side test execution is opt-in. Uninstall preserves backups of retired local plugins.
+
 ## 0.3.0 - 2026-09-05
 
 ### Changed

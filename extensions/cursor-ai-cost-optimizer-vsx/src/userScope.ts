@@ -230,7 +230,7 @@ export function pauseWorkspace(opts: Options, stateRoot: string, workspace: stri
   return runPluginScriptAsync(workspace, "cco-init.mjs", initArgs(stateRoot, workspace, [paused ? "--disable" : "--enable"]), opts, scopeEnv(stateRoot));
 }
 
-/** Removes the hook entries, the generated agents and the whole private state root. Nothing is left behind. */
+/** Removes the hook entries, generated agents and routing state. */
 export async function uninstallUser(opts: Options, stateRoot: string): Promise<{ init: RunResult; removed: string[] }> {
   const p = userPaths(stateRoot);
   const init = await runPluginScriptAsync(os.homedir(), "cco-init.mjs", initArgs(stateRoot, os.homedir(), ["--uninstall"]), opts, scopeEnv(stateRoot));
@@ -259,7 +259,13 @@ export async function uninstallUser(opts: Options, stateRoot: string): Promise<{
         }
       } catch {}
     }
-    fs.rmSync(p.root, { recursive: true, force: true });
+    if (fs.existsSync(path.join(p.root, "retired-plugins"))) {
+      for (const entry of fs.readdirSync(p.root).filter((name) => name !== "retired-plugins")) {
+        fs.rmSync(path.join(p.root, entry), { recursive: true, force: true });
+      }
+    } else {
+      fs.rmSync(p.root, { recursive: true, force: true });
+    }
   }
   return { init, removed: [p.hooksPath, `${p.agentsDir}/<model>-<tier>.md`, p.root] };
 }

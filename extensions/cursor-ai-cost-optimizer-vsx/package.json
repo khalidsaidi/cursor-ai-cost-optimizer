@@ -3,7 +3,7 @@
   "displayName": "AI Cost Optimizer",
   "publisher": "khalidsaidi",
   "version": "0.3.0",
-  "description": "Cuts your Cursor AI bill: routes each request to the cheapest model tier that can do it well, with quality guardrails. Sets up in Cursor's user-level config (nothing written into projects) or per project.",
+  "description": "Route Cursor work across Fast, Balanced and Deep model tiers. Estimate usage costs and apply routing advice and quality guardrails.",
   "license": "SEE LICENSE IN LICENSE",
   "pricing": "Free",
   "icon": "resources/icon.png",
@@ -218,7 +218,7 @@
           "minimum": 0,
           "scope": "resource",
           "order": 7,
-          "markdownDescription": "Estimated spend per chat, in USD, after which you are warned (at 80%) and routing is forced to the Fast tier beyond twice the budget. `0` = no budget."
+          "markdownDescription": "Estimated built-in chat delegation budget in USD. Warn at 80%. Beyond twice the budget, eligible work can switch to Fast. `0` disables the budget."
         },
         "costOptimizer.modelCooldownHours": {
           "type": "number",
@@ -253,7 +253,7 @@
           "enumDescriptions": [
             "Safe commands (tests, builds, reads) run; the rest are declined and shown as not run.",
             "Every command the model issues runs (the Cursor CLI's --force).",
-            "No commands run."
+            "Use the Cursor CLI's default command approval behavior."
           ],
           "default": "auto-review",
           "scope": "application",
@@ -287,12 +287,12 @@
       {
         "id": "cco.gettingStarted",
         "title": "Get started with AI Cost Optimizer",
-        "description": "Two ways to spend less: a chat where every reply names the model that did the work, and guardrails inside Cursor's own chat.",
+        "description": "Run a tier model directly in AI Cost Chat, or use routing advice and guardrails in Cursor’s built-in chat.",
         "steps": [
           {
             "id": "cco.step.panel",
-            "title": "Chat with the model that fits the task",
-            "description": "Open the **AI Cost Chat** view (activity bar, or Ctrl+Alt+C). Each request is routed to the Fast, Balanced or Deep tier and runs on that tier's model through the Cursor CLI on your own account; the reply names the model, lists what it read, ran and changed, shows the diff, and prices the turn against Auto's rate. A checkpoint before every turn means **Restore** puts your files back.\n[Open the chat](command:cco.openChat)",
+            "title": "Open AI Cost Chat",
+            "description": "Send a request through your signed-in Cursor CLI. Review the file changes and estimated cost, with a same-token comparison at Auto’s rate.\n[Open AI Cost Chat](command:cco.openChat)",
             "media": {
               "markdown": "media/walkthrough/step-chat.md"
             },
@@ -302,9 +302,8 @@
           },
           {
             "id": "cco.step.on",
-            "title": "It is on. These are your tiers",
-            "description": "Fast, Balanced and Deep each run on a model from your account; the table shows the mapping as of opening this page (hover **AI Cost** in the status bar for the current one). To change it: [Choose tier models](command:cco.chooseTierModels), or [Settings](command:workbench.action.openSettings?%5B%22cost%20optimizer%22%5D).",
-            "when": "!cco.tiersPage",
+            "title": "Choose a model for each tier",
+            "description": "Use the **AI Cost** status item to see which models are mapped.\n[Choose tier models](command:cco.chooseTierModels)",
             "media": {
               "markdown": "media/walkthrough/step-install.md"
             },
@@ -313,53 +312,17 @@
             ]
           },
           {
-            "id": "cco.step.on1",
-            "title": "It is on. These are your tiers",
-            "description": "Fast, Balanced and Deep each run on a model from your account; the table shows the mapping as of opening this page (hover **AI Cost** in the status bar for the current one). To change it: [Choose tier models](command:cco.chooseTierModels), or [Settings](command:workbench.action.openSettings?%5B%22cost%20optimizer%22%5D).",
-            "when": "cco.tiersPage == 1",
-            "media": {
-              "markdown": "media/walkthrough/step-tiers-1.md"
-            },
-            "completionEvents": [
-              "onCommand:cco.chooseTierModels"
-            ]
-          },
-          {
-            "id": "cco.step.on2",
-            "title": "It is on. These are your tiers",
-            "description": "Fast, Balanced and Deep each run on a model from your account; the table shows the mapping as of opening this page (hover **AI Cost** in the status bar for the current one). To change it: [Choose tier models](command:cco.chooseTierModels), or [Settings](command:workbench.action.openSettings?%5B%22cost%20optimizer%22%5D).",
-            "when": "cco.tiersPage == 2",
-            "media": {
-              "markdown": "media/walkthrough/step-tiers-2.md"
-            },
-            "completionEvents": [
-              "onCommand:cco.chooseTierModels"
-            ]
-          },
-          {
-            "id": "cco.step.on3",
-            "title": "It is on. These are your tiers",
-            "description": "Fast, Balanced and Deep each run on a model from your account; the table shows the mapping as of opening this page (hover **AI Cost** in the status bar for the current one). To change it: [Choose tier models](command:cco.chooseTierModels), or [Settings](command:workbench.action.openSettings?%5B%22cost%20optimizer%22%5D).",
-            "when": "cco.tiersPage == 3",
-            "media": {
-              "markdown": "media/walkthrough/step-tiers-3.md"
-            },
-            "completionEvents": [
-              "onCommand:cco.chooseTierModels"
-            ]
-          },
-          {
             "id": "cco.step.chat",
-            "title": "Work as usual",
-            "description": "Keep your chat model. On an Opus-class chat model, routine work runs on a cheaper model through a subagent named after that model and its tier (a **Composer 2.5 Fast** card, for example; click it to see its steps and diffs); on Auto, Composer, Grok, Sonnet and GPT it stays in the chat, because on Cursor's bill a delegation costs about what the work does. The status bar names where each task ran. Risky work goes to the Deep tier. Nothing is blocked for long, nothing is written into your project.",
+            "title": "Use your regular Cursor chat",
+            "description": "Keep your chat model. CCO can advise when a cheaper delegation makes sense or steer risky work to a stronger tier. Hover **AI Cost** to see the last routing decision.",
             "media": {
               "markdown": "media/walkthrough/step-init.md"
             }
           },
           {
             "id": "cco.step.steer",
-            "title": "Steer when you want to",
-            "description": "Say it in the prompt (\"use the best model\", \"don't route this\") or use `[cco:deep]` / `[cco:fast]`. Pause a project, set a per-chat budget, or enforce routing from the status menu or [Settings](command:workbench.action.openSettings?%5B%22cost%20optimizer%22%5D).",
+            "title": "Control routing and context",
+            "description": "Pick a tier or change which files go with an AI Cost Chat request. Use the status menu to pause built-in chat routing for this project.\n[Open settings](command:workbench.action.openSettings?%5B%22cost%20optimizer%22%5D)",
             "media": {
               "markdown": "media/walkthrough/step-override.md"
             },
@@ -404,21 +367,21 @@
     "compile": "tsc -p . && node ./scripts/build-extension.mjs",
     "compile:binaries": "node ./scripts/compile-binaries.mjs --current-only",
     "compile:binaries:all": "node ./scripts/compile-binaries.mjs",
-    "package": "npm run build:webview && node ./scripts/package-extension.mjs",
+    "package": "node ./scripts/package-extension.mjs",
     "package:all": "node ./scripts/package-extension.mjs --all",
     "verify:vsix": "node ./scripts/verify-vsix.mjs",
     "package:universal": "node ./scripts/package-extension.mjs --no-binaries",
     "publish:openvsx": "node ./scripts/publish-openvsx.mjs",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "npm run compile && node --test test/unit/hooksLog.test.js test/unit/settings.test.js test/unit/binary.test.js test/unit/install.test.js test/unit/pricing.test.js test/unit/scorer.test.js test/unit/userScope.test.js test/unit/selfcheck.test.js test/unit/chatRunner.test.js",
-    "test:integration": "npm run compile && xvfb-run -a node ./test/runTest.js",
+    "test:integration": "npm run compile && node ./test/runTest.js",
     "test:cursor": "npm run compile && bash ./scripts/test-cursor.sh",
     "proof:ide-auth": "npm run compile && bash ./scripts/proof-ide-auth.sh",
     "uat:video": "npm run compile && bash ./scripts/uat-video-runbook.sh",
     "proof:no-stone": "bash ./scripts/proof-no-stone-unturned.sh",
     "vscode:uninstall": "node ./scripts/uninstall.js",
     "lint": "eslint src",
-    "vscode:prepublish": "npm run lint && npm run compile",
+    "vscode:prepublish": "npm run lint && npm run compile && npm run build:webview",
     "build:webview": "cd webview-ui && npm ci --no-audit --no-fund && cd .. && npx tsc -p webview-ui && node ./scripts/build-webview.mjs"
   },
   "devDependencies": {
@@ -427,6 +390,7 @@
     "@types/vscode": "^1.85.0",
     "@vscode/l10n-dev": "^0.0.35",
     "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "^0.25.9",
     "eslint": "^9.39.5",
     "mocha": "^10.7.3",

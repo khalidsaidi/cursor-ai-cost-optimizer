@@ -165,7 +165,7 @@ async function main() {
     // Automatic acceptance check: after FAST/BALANCED work that edited files, run the project's
     // cheapest test command here (no model tokens) and tell the chat model the result.
     let verification = null;
-    if (hookEvent === "postToolUse" && config?.verification?.autoRunTests !== false && analysis.tier !== "deep" && !analysis.isError && !analysis.requestedEscalation) {
+    if (hookEvent === "postToolUse" && config?.verification?.autoRunTests === true && analysis.tier !== "deep" && !analysis.isError && !analysis.requestedEscalation) {
       const text = extractText(payload.tool_output ?? "");
       const edited = /\b(created|added|updated|edited|modified|wrote|changed)\b/i.test(text) || /\.(mjs|js|ts|tsx|py|go|rs|java|rb)\b/.test(text);
       const cmd = edited ? detectTestCommand(workspace) : null;

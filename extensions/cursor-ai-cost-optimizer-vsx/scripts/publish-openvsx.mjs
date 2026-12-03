@@ -1,55 +1,124 @@
 #!/usr/bin/env node
-/**
- * Publish the platform-targeted VSIXs to Open VSX (Cursor's extension registry).
- * Each target carries its own self-contained hook binary.
- *
- *   OVSX_TOKEN=... node scripts/publish-openvsx.mjs                  # package + publish all targets
- *   OVSX_TOKEN=... node scripts/publish-openvsx.mjs --targets linux-x64,win32-x64
- *   OVSX_TOKEN=... node scripts/publish-openvsx.mjs --skip-package   # publish existing .vsix files only
- *   node scripts/publish-openvsx.mjs --dry-run                       # print the commands, publish nothing
- */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { TARGETS } from "./compile-binaries.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
-const argv = process.argv.slice(2);
-const dryRun = argv.includes("--dry-run");
-const skipPackage = argv.includes("--skip-package");
-const targetsFlag = argv.indexOf("--targets");
-const targets = targetsFlag !== -1 ? argv[targetsFlag + 1].split(",").map((s) => s.trim()).filter(Boolean) : Object.keys(TARGETS);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const repo = path.resolve(root, "../..");
+const { values } = parseArgs({ options: {
+  artifacts: { type: "string", default: "." },
+  targets: { type: "string" },
+  tag: { type: "string" },
+  "version-only": { type: "boolean" },
+  "dry-run": { type: "boolean" },
+  "check-registry": { type: "boolean" }
+} });
+const { name, publisher, version } = await readJson(path.join(root, "package.json"));
+const artifacts = path.resolve(values.artifacts);
+const registry = (process.env.OVSX_REGISTRY_URL || "https://open-vsx.org").replace(/\/$/, "");
+const targets = values.targets ? [...new Set(values.targets.split(",").map((target) => target.trim()))] : Object.keys(TARGETS);
+const source = process.env.GITHUB_SHA;
 
-const token = process.env.OVSX_TOKEN;
-if (!token && !dryRun) {
-  console.error("Missing OVSX_TOKEN env var.");
-  process.exit(1);
+function readJson(file) {
+  return fs.readFile(file, "utf8").then(JSON.parse);
 }
 
-function run(cmd, args, { redact = null } = {}) {
-  const shown = redact ? args.map((a) => (a === redact ? "***" : a)) : args;
-  console.log(`$ ${cmd} ${shown.join(" ")}`);
-  if (dryRun) {
-    return;
-  }
-  const res = spawnSync(cmd, args, { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
-  if (res.status !== 0) {
-    console.error(`command failed: ${cmd} ${shown.join(" ")}`);
-    process.exit(res.status ?? 1);
-  }
+async function sha256(stream) {
+  const hash = createHash("sha256");
+  for await (const chunk of stream) hash.update(chunk);
+  return hash.digest("hex");
 }
 
+if (values.tag) {
+  const plugin = await readJson(path.join(repo, "plugins", name, ".cursor-plugin", "plugin.json"));
+  const marketplace = await readJson(path.join(repo, ".cursor-plugin", "marketplace.json"));
+  if (values.tag !== `v${version}` || plugin.version !== version || marketplace.metadata.version !== version) {
+    throw new Error(`Version mismatch: tag=${values.tag}, extension=${version}, plugin=${plugin.version}, marketplace=${marketplace.metadata.version}`);
+  }
+}
+if (values["version-only"]) {
+  if (!values.tag) throw new Error("--version-only requires --tag");
+  console.log(`All manifests match ${values.tag}`);
+  process.exit(0);
+}
+if (values["dry-run"] && values["check-registry"]) throw new Error("Choose either --dry-run or --check-registry");
 for (const target of targets) {
-  if (!TARGETS[target]) {
-    console.error(`unknown target ${target}`);
-    process.exit(1);
-  }
-  const vsix = `${pkg.name}-${pkg.version}-${target}.vsix`;
-  if (!skipPackage || !existsSync(path.join(root, vsix))) {
-    run(process.execPath, [path.join(root, "scripts", "package-extension.mjs"), "--target", target]);
-  }
-  run("npx", ["--yes", "ovsx", "publish", vsix, "--target", target, "-p", token ?? "<OVSX_TOKEN>"], { redact: token });
+  if (!Object.hasOwn(TARGETS, target)) throw new Error(`Unknown VSIX target: ${target}`);
 }
+
+// Preflight the complete selection before uploading anything. Archives are the bytes verified on native CI.
+const packages = [];
+for (const target of targets) {
+  const filename = `${name}-${version}-${target}.vsix`;
+  const archive = path.join(artifacts, filename);
+  const receipt = await readJson(`${archive}.verified.json`);
+  const digest = await sha256(createReadStream(archive));
+  if (receipt.extension !== `${publisher}.${name}` || receipt.target !== target || receipt.version !== version ||
+      receipt.sha256 !== digest || !/^[a-f0-9]{40}$/.test(receipt.source_commit || "") ||
+      (source && receipt.source_commit !== source)) {
+    throw new Error(`Native verification receipt does not match ${filename}`);
+  }
+  packages.push({ target, archive, filename, digest, source: receipt.source_commit });
+}
+if (new Set(packages.map((pkg) => pkg.source)).size !== 1) throw new Error("Packages come from different source commits");
+if (!values["check-registry"] && packages.length === Object.keys(TARGETS).length) {
+  await fs.writeFile(path.join(artifacts, "SHA256SUMS"), packages.map((pkg) => `${pkg.digest}  ${pkg.filename}\n`).join(""));
+}
+console.log(`Verified ${version} package receipts: ${targets.join(", ")}`);
+if (values["dry-run"]) process.exit(0);
+
+async function checkPublicDownload(pkg) {
+  const url = `${registry}/api/${publisher}/${name}/${pkg.target}/${version}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return false;
+  }
+  if (!response.ok) throw new Error(`Open VSX metadata for ${pkg.target} returned HTTP ${response.status}`);
+  const entry = await response.json();
+  if (entry.namespace !== publisher || entry.name !== name || entry.version !== version || entry.targetPlatform !== pkg.target || !entry.files?.download) {
+    throw new Error(`Open VSX returned mismatched metadata for ${pkg.target}`);
+  }
+  const download = await fetch(entry.files.download, { signal: AbortSignal.timeout(120_000) });
+  if (!download.ok || !download.body) throw new Error(`Open VSX download for ${pkg.target} returned HTTP ${download.status}`);
+  if (await sha256(download.body) !== pkg.digest) throw new Error(`Open VSX download digest does not match ${pkg.filename}`);
+  return true;
+}
+
+if (!values["check-registry"]) {
+  const token = process.env.OVSX_TOKEN || process.env.OVSX_PAT;
+  if (!token) throw new Error("Set OVSX_TOKEN or OVSX_PAT to an Open VSX publishing token.");
+  for (const pkg of packages) {
+    if (await checkPublicDownload(pkg)) {
+      console.log(`Already published and verified: ${pkg.filename}`);
+      continue;
+    }
+    // Keep the token in the environment and the archive path out of the Windows shell command.
+    const result = spawnSync(process.platform === "win32" ? "npx.cmd" : "npx",
+      ["--yes", "ovsx@1.4.0", "publish", pkg.filename, "--target", pkg.target], {
+        cwd: artifacts, env: { ...process.env, OVSX_PAT: token }, stdio: "inherit",
+        shell: process.platform === "win32", windowsHide: true
+      });
+    if (result.status !== 0) {
+      console.error(`Open VSX upload did not succeed for ${pkg.target}.`);
+      process.exitCode = 1;
+    }
+  }
+}
+
+const downloads = await Promise.allSettled(packages.map(async (pkg) => {
+  if (!await checkPublicDownload(pkg)) throw new Error(`${pkg.filename} is not public yet`);
+  console.log(`Verified public download: ${pkg.filename}`);
+}));
+for (const result of downloads) {
+  if (result.status === "rejected") {
+    console.error(result.reason.message);
+    process.exitCode = 1;
+  }
+}
+if (process.exitCode) console.error("Recheck public availability with --check-registry and the same qualified artifacts.");

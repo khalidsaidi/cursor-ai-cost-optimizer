@@ -1,6 +1,6 @@
 # AI Cost Optimizer
 
-Routes each Cursor request to the cheapest tier that can do it well, runs that tier on a model chosen for quality first, and enforces the routing with hooks. Keep whatever chat model you like, including Auto.
+Uses Fast, Balanced and Deep subagents to route work in Cursor chat. Keep your usual chat model, including Auto. The hooks apply the tier policy when Cursor submits prompts and calls tools.
 
 ## Installation
 
@@ -18,13 +18,11 @@ Then, in a project, run `/cco-init` once. It takes a few seconds, writes only in
 | BALANCED | features, bug fixes | Claude Sonnet 5 thinking |
 | DEEP | risky, complex, multi-file, security, data | Claude Opus 5 thinking |
 
-- The routing rule scores each request (complexity, risk, breadth, uncertainty, latency), picks a tier, and delegates to the matching `cco-*` subagent, which runs on its own model. One-sentence answers are given directly.
-- Hooks keep it honest without getting in your way: every delegation is validated (risk ≥ 7 never runs FAST, risk ≥ 9 always runs DEEP, `[cco:*]` overrides win, mis-routed delegations are rewritten invisibly, decisions are logged). When the chat model starts doing work that should be routed, or re-verifies work a subagent already did, the hook attaches one line of advice to that tool call and lets it through; nothing is blocked by default. `"enforcement": {"mode": "strict"}` turns the advice into a refusal for teams that want it enforced. A tier that is not cheaper than the chat model stays in the chat; simple questions and tiny edits are done directly.
-- Research is always cheap: a read-only `fast-research` subagent on the FAST model does codebase exploration for any tier, and after a small read budget the hooks send a strong chat model's research there too, so a deep task keeps its judgment on the strong model without paying it to read the codebase. Independent subtasks are delegated in parallel.
-- Every work delegation carries the project's acceptance test command; in the IDE a hook runs it after FAST/BALANCED edits (no model tokens) and reports `CCO-VERIFY: pass|fail`. FAST and BALANCED subagents stop early with `CCO-ESCALATE: <tier>` when a task exceeds their tier; on either signal the chat delegates once to the next tier. Per-tier failure rates learned from outcomes escalate a tier that keeps failing.
-- Tiny one-file edits (a typo, a rename, a comment) and simple questions are done right in the chat; a subagent round trip is not worth it for those.
-- Every task ends with a fixed footer in the style of Copilot's model line: `[cco: FAST → composer-2.5 • 0.1x of chat model • est. ~$0.03]` for routed work, or `[cco: DEEP in chat → claude-opus-5-thinking-high • 1x]` when the work rightly stays on your chat model. The routing notice above it reads `CCO: FAST tier → composer-2.5 · est. ~$0.03 instead of ~$0.31 · about 10× cheaper per token than claude-opus-5-thinking-high`. `/cco-report` totals the estimated savings per project.
-- Optional per-chat budget (`budget.sessionUsd` in `.cursor/cco.json`): a warning at 80%, and with `budget.enforce` routing is forced to FAST beyond 2× the budget unless you override.
+- The routing rule scores complexity, risk, breadth, uncertainty and latency. Simple questions and tiny edits usually stay in the chat. An expensive chat can delegate work to a cheaper model when the estimated savings cover the dispatch and relay.
+- Hooks can rewrite CCO delegations, enforce explicit tier overrides and steer higher-risk work. Routine cost advice allows the tool call by default. Strict mode can temporarily deny matching calls, with an escape hatch after the configured number of denials.
+- The read-only Fast research subagent can explore the workspace. When CCO detects the project's test command it includes it in the delegation. Optional hook-side verification requires `verification.autoRunTests: true` and a Cursor client that reports Task completion via `postToolUse`. The subagent normally runs the acceptance checks itself.
+- A routed task emits a notice with the configured tier model and its estimated cost when priced. `/cco-report` shows net estimated savings across comparable tasks. It uses list prices and typical token counts.
+- The optional per-chat budget warns at 80%. Enforcement can switch eligible work to Fast at twice the budget, subject to model availability, risk floors and explicit overrides.
 
 ## Components
 
@@ -52,7 +50,7 @@ Then, in a project, run `/cco-init` once. It takes a few seconds, writes only in
 }
 ```
 
-- `enforcement.mode`: `advise` (default: advice is attached to tool calls, nothing is blocked) or `strict` (the advice becomes a refusal, with an escape hatch after `maxDenialsPerConversation`).
+- `enforcement.mode`: `advise` (default: routine cost advice is attached to tool calls) or `strict` (the advice becomes a refusal, with an escape hatch after `maxDenialsPerConversation`).
 - `enforcement.requireDelegation`: `auto` (router mode when the chat model costs ≥ `minSavingsFactor`× the FAST tier; otherwise only high-risk work is redirected), `always`, or `never`. `relayOnly: false` lets the chat model keep using tools after a delegation.
 - `discovery.tierPreferences` (see `config/defaults.json`): ordered regex lists per tier; the first available, runnable match wins, price breaks ties.
 - `pricing.plan`: `teams`/`enterprise` adds the $0.25/M Cursor Token Rate for third-party models to estimates.
@@ -61,7 +59,7 @@ Then, in a project, run `/cco-init` once. It takes a few seconds, writes only in
 
 ## User scope (nothing in any repo)
 
-`cco-init --scope user --state-root <dir>` registers CCO in Cursor's user-level config instead of a project: CCO entries in `~/.cursor/hooks.json`, `~/.cursor/agents/cco-*.md`, and a private state root with the runtime plugin (rule, commands, skills) that the `workspaceOpen` hook hands to Cursor per workspace. This is what the VS Code extension's "Everywhere" setup uses. In the Cursor CLI, project scope is the one to use (the CLI does not load user-level subagents).
+`cco-init --scope user --state-root <dir>` registers CCO in Cursor's user-level config instead of a project: CCO entries in `~/.cursor/hooks.json`, generated tier agents in `~/.cursor/agents/`, an agents-only CLI mirror in `~/.cursor/plugins/local/cco-agents` and a private state root. Chat hooks send the routing instructions. The extension’s Everywhere setup uses this scope.
 
 ## What CCO writes on your machine
 
@@ -78,7 +76,7 @@ Nothing is written outside the project. Remove everything with `/cco-uninstall`,
 
 ## Network access and data
 
-CCO sends no telemetry. It makes exactly two kinds of network calls, both through your own account and configuration:
+CCO sends no telemetry. Setup and background refresh can contact Cursor for pricing and model discovery:
 
 | Call | When | What is sent |
 |---|---|---|
@@ -86,7 +84,7 @@ CCO sends no telemetry. It makes exactly two kinds of network calls, both throug
 | `cursor-agent models` | setup, daily refresh of the model list | nothing (lists models) |
 | probe requests ("Reply with exactly this text"), one per candidate model | only with `/cco-init --probe` or `/cco-models` | the probe prompt; billed like any request |
 
-Local data: `.cursor/cco/state/decisions.jsonl` and `hooks.jsonl` hold routing scores, tool names, model ids and cost estimates, never prompt text or file contents; delete the folder at any time. Subagent sessions started by CCO are ordinary Cursor requests under your account and appear in Cursor's own usage dashboard.
+The local decision and hook logs hold routing scores, tool and model names, and estimates. A short-lived hook replay cache can contain the output of enabled verification or shell-guard hooks. Older installations may still have earlier logs and replay entries in `.cursor/cco/state/`. Subagent sessions started by CCO are ordinary Cursor requests under your account and appear in Cursor's own usage dashboard.
 
 Requirements: Node.js 18+ on PATH (hooks run `node`). The Cursor CLI (`cursor-agent`) is optional: with it, tiers are mapped from your account's real model list; without it, from the bundled catalogue. In the interactive CLI, add `node` (and your test runner) to the command allowlist or run with `--force`, otherwise each subagent command asks for approval. The Open VSX extension in this repository ships a self-contained hook binary per platform for machines without Node.
 

@@ -28,6 +28,7 @@ test("chat runner: real CLI stream lines become init, text, tool and result even
   assert.equal(result.usage.inputTokens, 19613);
   assert.equal(result.usage.cacheReadTokens, 166016);
   assert.equal(parseStreamLine("not json"), null);
+  assert.equal(parseStreamLine("null"), null);
 });
 
 test("chat runner: a turn is priced at its model's rate and at Auto's fixed rate", () => {
@@ -51,6 +52,7 @@ test("chat runner: prompts route by the scorer, tags and the picker force a tier
   assert.equal(tagged.tier, "deep");
   const picked = routePrompt({ prompt: "rename a variable", tierModels: models, forced: "balanced" });
   assert.equal(picked.tier, "balanced");
+  assert.equal(routePrompt({ prompt: "Rotate the production OAuth secret and payment webhook signing key", tierModels: { ...models, deep: null } }), null);
   const fallback = routePrompt({ prompt: "rename a variable", tierModels: { fast: null, balanced: "claude-sonnet-5-medium", deep: null } });
   assert.equal(fallback.tier, "balanced");
   assert.equal(fallback.fallbackFrom, "fast");
@@ -60,7 +62,7 @@ test("chat runner: prompts route by the scorer, tags and the picker force a tier
 
 test("chat runner: CLI arguments", () => {
   const args = buildCliArgs({ model: "composer-2.5", prompt: "do it", resume: "abc", commands: "auto-review" });
-  assert.deepEqual(args, ["-p", "--output-format", "stream-json", "--trust", "--model", "composer-2.5", "--auto-review", "--resume", "abc", "do it"]);
+  assert.deepEqual(args, ["-p", "--output-format", "stream-json", "--trust", "--model", "composer-2.5", "--auto-review", "--resume", "abc", "--", "do it"]);
   assert.ok(buildCliArgs({ model: "m", prompt: "p", commands: "force" }).includes("--force"));
   assert.ok(!buildCliArgs({ model: "m", prompt: "p", commands: "none" }).includes("--auto-review"));
 });
@@ -96,6 +98,8 @@ test("chat runner: a conversation keeps its model unless a request needs a stron
   assert.equal(up.tier, "deep", "an escalation moves the conversation up");
   assert.equal(up.kept, false);
   assert.equal(stickyRoute(null, small).kept, false);
+  const forced = routePrompt({ prompt: "[cco:fast] rename a variable", tierModels: models });
+  assert.equal(stickyRoute(first, forced).model, models.fast);
 });
 
 test("chat runner: the CLI's plain-text failures are recognised", () => {
@@ -146,6 +150,9 @@ test("chat runner: Windows paths from the CLI are shown relative to the workspac
   assert.equal(relativeTo("C:/Users/khali/cco-win-scratch/src/a.ts", "C:\\Users\\khali\\cco-win-scratch"), "src/a.ts");
   assert.equal(relativeTo("/home/k/ws/units.mjs", "/home/k/ws"), "units.mjs");
   assert.equal(relativeTo("/other/place/deep/file.js", "/home/k/ws"), "deep/file.js");
+  const { workspaceRelative } = require("../../dist/chatRunner.js");
+  assert.equal(workspaceRelative("c:\\Users\\khali\\work\\src\\a.ts", "C:\\Users\\khali\\work"), "src/a.ts");
+  assert.equal(workspaceRelative("/other/project/file.js", "/home/k/ws"), null);
 });
 
 test("chat runner: an edit is undone without git by applying its diff backwards", () => {
@@ -154,6 +161,8 @@ test("chat runner: an edit is undone without git by applying its diff backwards"
   const after = "export function add(a, b) { return a + b; }\nexport function mul(a, b) { return a * b; }\nexport function sub(a, b) { return a - b; }\n";
   const diff = "--- a/calc.mjs\n+++ b/calc.mjs\n@@ -1,2 +1,3 @@\n export function add(a, b) { return a + b; }\n export function mul(a, b) { return a * b; }\n+export function sub(a, b) { return a - b; }\n";
   assert.deepEqual(revertUnifiedDiff(after, diff), { text: before });
-  assert.deepEqual(revertUnifiedDiff("anything", "--- /dev/null\n+++ b/new.mjs\n@@ -0,0 +1,1 @@\n+export const x = 1;\n"), { deleteFile: true });
+  const created = "--- /dev/null\n+++ b/new.mjs\n@@ -0,0 +1,1 @@\n+export const x = 1;\n";
+  assert.deepEqual(revertUnifiedDiff("export const x = 1;\n", created), { deleteFile: true });
+  assert.equal(revertUnifiedDiff("changed after creation\n", created), null);
   assert.equal(revertUnifiedDiff("changed since\n", diff), null, "a file that no longer matches is left alone");
 });

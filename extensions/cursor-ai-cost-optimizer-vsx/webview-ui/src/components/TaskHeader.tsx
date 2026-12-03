@@ -9,7 +9,6 @@ export default function TaskHeader({ state }: { state: ChatState }) {
   if (!t || !t.turns) {
     return null;
   }
-  const saved = t.atAutoRateUsd - t.usd;
   return (
     <div className="task-header" title="Totals for this conversation, from the token usage the Cursor CLI reports for each turn">
       <span className="metric">
@@ -24,11 +23,13 @@ export default function TaskHeader({ state }: { state: ChatState }) {
           {t.cacheReadTokens ? <span>→ {formatTokens(t.cacheReadTokens)}</span> : null}
         </span>
       ) : null}
-      <span className="metric" title={`This conversation cost ${formatUsd(t.usd)}. Auto would have billed ${formatUsd(t.atAutoRateUsd)} for the same work.`}>
-        <span className="metric-label">Cost</span>
-        <span className="cost">{formatUsd(t.usd)}</span>
-        {saved > 0.0005 ? <span className="saved">saved {formatUsd(saved)} vs Auto</span> : <span className="muted">Auto: {formatUsd(t.atAutoRateUsd)}</span>}
-      </span>
+      {t.hasPrices ? (
+        <span className="metric" title="Estimated conversation cost from reported tokens and list prices. The Auto estimate uses the same tokens.">
+          <span className="metric-label">Estimated cost</span>
+          <span className="cost">{formatUsd(t.usd)}</span>
+          <span className="muted">at Auto’s rate {formatUsd(t.atAutoRateUsd)}</span>
+        </span>
+      ) : <span className="muted">Some turn prices are unavailable</span>}
     </div>
   );
 }

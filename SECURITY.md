@@ -1,5 +1,5 @@
 # Security policy
 
-Report vulnerabilities privately to khalidsaidi66@gmail.com. Do not open a public issue for security problems. You will get an acknowledgement within 72 hours.
+Report vulnerabilities privately to khalidsaidi66@gmail.com. Use a private report for sensitive details.
 
-What this project does on your machine: the plugin's hooks run `node` (or the extension's bundled binary) in response to Cursor hook events and read/write only inside the project's `.cursor/` folder; model discovery makes a few tiny requests through your own Cursor account; no data is sent anywhere else. Logs contain routing scores and tool names, never prompt text.
+CCO installs Cursor hooks at user or project scope. The hooks record routing metadata and can fetch Cursor's pricing catalogue or use the signed-in Cursor CLI for model discovery. Hook-side test execution is opt-in. The **AI Cost Chat** panel sends its prompts and enabled context through the CLI and stores recent conversations and, when enabled, workspace checkpoints in the editor profile. Use a scratch workspace and synthetic data when reproducing an issue.

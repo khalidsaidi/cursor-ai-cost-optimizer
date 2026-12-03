@@ -94,8 +94,17 @@ async function main() {
     }
     fs.rmSync(paths.ccoDir, { recursive: true, force: true });
     if (user) {
-      fs.rmSync(paths.root, { recursive: true, force: true }); // the whole private state root (all workspaces, runtime plugin)
-      removed.push(paths.root);
+      if (fs.existsSync(path.join(paths.root, "retired-plugins"))) {
+        // The backup can contain local plugin files owned and edited by the user.
+        for (const entry of fs.readdirSync(paths.root).filter((name) => name !== "retired-plugins")) {
+          const file = path.join(paths.root, entry);
+          fs.rmSync(file, { recursive: true, force: true });
+          removed.push(file);
+        }
+      } else {
+        fs.rmSync(paths.root, { recursive: true, force: true });
+        removed.push(paths.root);
+      }
     }
     for (const file of [paths.configPath, paths.shimPath].filter(Boolean)) {
       try {
